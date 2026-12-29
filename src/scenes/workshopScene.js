@@ -1,0 +1,844 @@
+/* ==========================================================================
+   Workshop Scene — Core Single-Screen Gameplay Loop, Orders, Tuning & HUD
+   ========================================================================== */
+window.LuthierGame = window.LuthierGame || {};
+
+(function (LG) {
+  const { BaseScene, Config, ApertureMachine } = LG;
+
+  class WorkshopScene extends BaseScene {
+    constructor(context) {
+      super("workshop", context);
+      this.time = 0;
+      this.machines = Config.MACHINES.map((spec) => new ApertureMachine(spec, context.textures));
+
+      // Active pointer drag target
+      this.dragState = null; // { machineId, mode: "ring"|"center", startAperture, startY, startAngle }
+
+      // Gameplay timing
+      this.orderTimer = 0;
+      this.orderDuration = Config.BASE_ORDER_TIME;
+      this.nextOrderDelay = 0;
+      this.pluckCooldown = 0;
+      this.leverPressed = 0;
+      this.leverHovered = false;
+      this.stageBanner = { text: "", timer: 0 };
+      this.streakSinceRestore = 0;
+
+      // Overhead HUD buttons
+      this.muteBtn = { x: 1152, y: 58, r: 22, hovered: false };
+      this.pauseBtn = { x: 1212, y: 58, r: 22, hovered: false };
+
+      // Pause overlay buttons
+      this.pauseMenuBtns = [
+        { id: "resume", label: "RESUME BENCH", x: 640, y: 344, w: 250, h: 52, hovered: false },
+        { id: "restart", label: "RESTART SHIFT", x: 640, y: 412, w: 250, h: 52, hovered: false },
+        { id: "title", label: "TITLE SCREEN", x: 640, y: 480, w: 250, h: 52, hovered: false }
+      ];
+    }
+
+    enter() {
+      const { store, particles } = this.context;
+      store.resetRun();
+      particles.resetEffects();
+
+      this.time = 0;
+      this.dragState = null;
+      this.pluckCooldown = 0;
+      this.leverPressed = 0;
+      this.nextOrderDelay = 0;
+      this.streakSinceRestore = 0;
+      this.stageBanner = { text: "Stage I · Apprentice Bench", timer: 2.2 };
+
+      this.machines.forEach((m, i) => {
+        m.reset(Config.MACHINES[i].initialAperture);
+        m.selected = i === 1;
+      });
+
+      this._spawnNextOrder();
+    }
+
+    exit() {
+      this.dragState = null;
+      this.context.scaler.canvas.style.cursor = "default";
+    }
+
+    _spawnNextOrder() {
+      const state = this.context.store.get();
+      const stage = state.stage;
+      const orderNum = state.ordersCompleted + 1;
+
+      // First commission is a gentle 2-machine harmony so onboarding feels effortless
+      const requireCount = orderNum === 1 ? 2 : (stage >= 2 || orderNum % 2 === 0 ? 3 : 2);
+      const ids = [0, 1, 2];
+      // Shuffle machine order deterministically enough for variety
+      for (let i = ids.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+      }
+      const requiredIds = ids.slice(0, requireCount).sort((a, b) => a - b);
+
+      const tolerance = Math.max(
+        Config.MIN_TOLERANCE,
+        Config.BASE_TOLERANCE - (stage - 1) * 0.009
+      );
+      const duration = Math.max(
+        Config.MIN_ORDER_TIME,
+        Config.BASE_ORDER_TIME - (stage - 1) * 1.45
+      );
+      const driftRate = stage >= Config.DRIFT_START_STAGE
+        ? Math.min(0.085, (stage - 1) * 0.019)
+        : 0;
+
+      const targets = {};
+      requiredIds.forEach((id) => {
+        // Place target comfortably away from current aperture so player actively tunes it
+        const cur = this.machines[id].aperture;
+        let t = 0.16 + Math.random() * 0.68;
+        let guard = 0;
+        while (Math.abs(t - cur) < tolerance * 1.8 && guard < 8) {
+          t = 0.16 + Math.random() * 0.68;
+          guard += 1;
+        }
+        targets[id] = Number(t.toFixed(3));
+      });
+
+      this.machines.forEach((m) => {
+        if (Object.prototype.hasOwnProperty.call(targets, m.id)) {
+          m.setOrderTarget(targets[m.id], tolerance, driftRate);
+        } else {
+          m.clearTarget();
+        }
+        this.context.store.syncMachine(m.id, {
+          aperture: m.aperture,
+          target: m.target,
+          tolerance: m.tolerance,
+          aligned: m.aligned,
+          locked: m.completed
+        });
+      });
+
+      const chordNames = requireCount === 3
+        ? ["Grand Triad", "Cathedral Chord", "Spruce Crown", "Golden Resonance"]
+        : ["Warm Fifth", "Luthier Dyad", "Octave Pair", "Cedar Harmony"];
+      const orderTitle = chordNames[Math.floor(Math.random() * chordNames.length)];
+
+      this.orderDuration = duration;
+      this.orderTimer = duration;
+      this.context.store.setActiveOrder(
+        { title: orderTitle, requiredIds, targets, tolerance },
+        duration
+      );
+    }
+
+    _triggerPluck(specificMachineId = null) {
+      const { store, audio, particles, engine } = this.context;
+      if (store.get().phase !== Config.PHASES.PLAYING) return;
+      if (this.pluckCooldown > 0 || this.nextOrderDelay > 0) return;
+
+      this.pluckCooldown = Config.PLUCK_COOLDOWN;
+      this.leverPressed = 1.0;
+      audio.playLeverClick();
+
+      const targetsToCheck = specificMachineId !== null
+        ? [this.machines[specificMachineId]]
+        : this.machines.filter((m) => m.target !== null && !m.completed);
+
+      const alignedNow = targetsToCheck.filter((m) => m.aligned);
+      const order = store.get().activeOrder;
+      if (!order) return;
+
+      // Tapping an already-ringing or resting machine plays a gentle musical note without penalty
+      if (specificMachineId !== null) {
+        const targetM = this.machines[specificMachineId];
+        if (targetM.completed || targetM.target === null) {
+          targetM.pluck(0.7, false, false);
+          audio.playPluck(targetM.spec.stringFreqs[2], targetM.aperture, true);
+          particles.spawnWaveRing(targetM.x, targetM.y, 44, targetM.radius + 18, "rgba(246, 219, 150, 0.55)", 2, 0.45);
+          return;
+        }
+      }
+
+      if (alignedNow.length > 0) {
+        // Check if this strike completes multiple simultaneously for Chord bonus!
+        let strikePoints = 0;
+        let isPerfectAny = false;
+        const struckFreqs = [];
+
+        alignedNow.forEach((m) => {
+          const acc = m.getAccuracy();
+          const isPerfect = acc >= 0.72;
+          if (isPerfect) isPerfectAny = true;
+
+          m.completed = true;
+          m.aligned = false;
+          m.wasAligned = false;
+          m.pluck(1.15, true, false);
+
+          const base = isPerfect ? 140 : 95;
+          strikePoints += base;
+          struckFreqs.push(m.spec.stringFreqs[1]);
+
+          particles.spawnRosinBurst(m.x, m.y, "#ffe59c", isPerfect ? 24 : 15, isPerfect ? 210 : 155);
+          particles.spawnWaveRing(m.x, m.y, 46, m.radius + 78, "#72e3a4", isPerfect ? 5 : 3.5, 0.72);
+          particles.spawnFloatingText(
+            m.x,
+            m.y - 64,
+            isPerfect ? "PURE!" : "TUNED",
+            isPerfect ? "#fff0b0" : "#8ef0b8",
+            isPerfect ? 26 : 21
+          );
+          store.syncMachine(m.id, { aligned: false, locked: true });
+        });
+
+        // Sympathetic golden arcs between simultaneously struck machines
+        if (alignedNow.length >= 2) {
+          for (let i = 0; i < alignedNow.length - 1; i++) {
+            particles.spawnResonanceArc(
+              alignedNow[i].x,
+              alignedNow[i].y,
+              alignedNow[i + 1].x,
+              alignedNow[i + 1].y,
+              alignedNow.length === 3 ? "#fff0a8" : "#8ef0b8",
+              0.82
+            );
+          }
+          const chordBonus = alignedNow.length === 3 ? 280 : 110;
+          strikePoints += chordBonus;
+          particles.spawnFloatingText(
+            640,
+            232,
+            alignedNow.length === 3 ? "GRAND CHORD!" : "HARMONIC DUET!",
+            "#ffea9a",
+            32
+          );
+          audio.playChordBloom(struckFreqs, alignedNow.length);
+          engine.triggerHitStop(alignedNow.length === 3 ? 0.055 : 0.03);
+          engine.addShake(alignedNow.length === 3 ? 6.5 : 3.5);
+        } else {
+          audio.playPluck(struckFreqs[0], alignedNow[0].aperture, true);
+          engine.addShake(1.8);
+        }
+
+        // Check if whole commission is now fulfilled
+        const remaining = this.machines.filter((m) => m.target !== null && !m.completed);
+        const orderDone = remaining.length === 0;
+        const mult = store.getMultiplier();
+        const timeBonus = orderDone ? Math.round((this.orderTimer / this.orderDuration) * 180) : 0;
+        const totalAward = (strikePoints + timeBonus) * mult;
+
+        const prevStage = store.get().stage;
+        store.recordScore(totalAward, {
+          comboDelta: alignedNow.length,
+          isChord: alignedNow.length >= 2,
+          isPerfect: isPerfectAny,
+          orderDone
+        });
+
+        if (orderDone) {
+          this.streakSinceRestore += 1;
+          if (this.streakSinceRestore >= 5 && store.get().pinsRemaining < store.get().maxPins) {
+            this.streakSinceRestore = 0;
+            store.restorePin();
+            particles.spawnFloatingText(640, 178, "+1 TUNING PIN", "#8ef0b8", 24);
+          }
+
+          if (store.get().stage > prevStage) {
+            const st = store.get();
+            this.stageBanner = { text: `Stage ${st.stage} · ${st.stageName}`, timer: 2.5 };
+          }
+          particles.spawnFloatingText(640, 274, `+${totalAward.toLocaleString()}`, "#fff4d2", 24);
+          this.nextOrderDelay = 0.72;
+        }
+      } else {
+        // Off-tune pluck feedback
+        const missTargets = targetsToCheck.length > 0 ? targetsToCheck : [this.machines[store.get().selectedMachineId]];
+        missTargets.forEach((m) => {
+          m.pluck(0.75, false, true);
+          audio.playPluck(m.spec.stringFreqs[0] * 0.94, m.aperture, false);
+        });
+        audio.playMissThud();
+        store.breakCombo();
+        engine.addShake(4.2);
+        const fx = specificMachineId !== null ? this.machines[specificMachineId].x : 640;
+        const fy = specificMachineId !== null ? this.machines[specificMachineId].y - 68 : 265;
+        particles.spawnFloatingText(fx, fy, "OFF TUNE", "#ff8773", 22);
+      }
+    }
+
+    _handleOrderExpired() {
+      const { store, audio, particles, engine } = this.context;
+      this.streakSinceRestore = 0;
+      audio.playMissThud();
+      engine.addShake(9);
+      particles.spawnFloatingText(640, 250, "STRING SLACK!", "#ff745c", 30);
+
+      this.machines.forEach((m) => {
+        if (m.target !== null && !m.completed) {
+          m.pluck(0.9, false, true);
+        }
+      });
+
+      const gameOver = store.losePin("pins_depleted");
+      if (gameOver) {
+        this.context.sceneManager.switchTo("summary");
+      } else {
+        this.nextOrderDelay = 0.95;
+      }
+    }
+
+    update(dt) {
+      const { store, input, audio, particles } = this.context;
+      const phase = store.get().phase;
+
+      this.time += dt;
+      particles.update(dt);
+
+      if (phase === Config.PHASES.PAUSED) {
+        return;
+      }
+
+      if (this.pluckCooldown > 0) this.pluckCooldown = Math.max(0, this.pluckCooldown - dt);
+      if (this.leverPressed > 0) this.leverPressed = Math.max(0, this.leverPressed - dt * 5.2);
+      if (this.stageBanner.timer > 0) this.stageBanner.timer = Math.max(0, this.stageBanner.timer - dt);
+
+      // Keyboard continuous aperture dialing: Q/A (M1), W/S (M2), E/D (M3)
+      const dialBindings = [
+        { id: 0, open: "KeyQ", close: "KeyA" },
+        { id: 1, open: "KeyW", close: "KeyS" },
+        { id: 2, open: "KeyE", close: "KeyD" }
+      ];
+      for (const bind of dialBindings) {
+        const up = input.isKeyDown(bind.open);
+        const down = input.isKeyDown(bind.close);
+        if (up !== down) {
+          const dir = up ? 1 : -1;
+          const m = this.machines[bind.id];
+          m.adjustAperture(dir * Config.KEY_DIAL_SPEED * dt);
+          store.selectMachine(bind.id);
+          this.machines.forEach((x) => { x.selected = x.id === bind.id; });
+          audio.playIrisTick(m.aperture);
+        }
+      }
+
+      // Arrow key fallback adjusts currently selected machine
+      if (input.isKeyDown("ArrowUp") || input.isKeyDown("ArrowRight")) {
+        const m = this.machines[store.get().selectedMachineId];
+        m.adjustAperture(Config.KEY_DIAL_SPEED * dt);
+        audio.playIrisTick(m.aperture);
+      } else if (input.isKeyDown("ArrowDown") || input.isKeyDown("ArrowLeft")) {
+        const m = this.machines[store.get().selectedMachineId];
+        m.adjustAperture(-Config.KEY_DIAL_SPEED * dt);
+        audio.playIrisTick(m.aperture);
+      }
+
+      // Update each aperture machine & check sweet-spot entry chimes
+      for (const m of this.machines) {
+        const res = m.update(dt, this.time, this.nextOrderDelay <= 0);
+        if (res.justAligned) {
+          audio.playSweetSpotLock(m.spec.stringFreqs[2]);
+          particles.spawnWaveRing(m.x, m.y, m.innerMaxRadius - 12, m.radius + 14, "rgba(114, 227, 164, 0.72)", 2.5, 0.42);
+        }
+        store.syncMachine(m.id, {
+          aperture: m.aperture,
+          target: m.target,
+          tolerance: m.tolerance,
+          aligned: m.aligned,
+          locked: m.completed
+        });
+      }
+
+      // Commission timer countdown or brief inter-commission breath
+      if (this.nextOrderDelay > 0) {
+        this.nextOrderDelay -= dt;
+        if (this.nextOrderDelay <= 0) {
+          this.nextOrderDelay = 0;
+          this._spawnNextOrder();
+        }
+      } else if (phase === Config.PHASES.PLAYING) {
+        this.orderTimer -= dt;
+        store.updateOrderTimer(this.orderTimer);
+        if (this.orderTimer <= 0) {
+          this.orderTimer = 0;
+          this._handleOrderExpired();
+        }
+      }
+    }
+
+    render(ctx) {
+      const { store, background, particles } = this.context;
+      const state = store.get();
+
+      // 1. Sunlit acoustic workshop background
+      background.render(ctx, this.time);
+
+      // 2. Sympathetic resonance arcs behind machines
+      particles.renderBehind(ctx);
+
+      // 3. The 3 Soundboard-Fret Aperture Machines
+      for (const m of this.machines) {
+        m.render(ctx, this.time);
+      }
+
+      // 4. Overhead brass commission rail & diegetic HUD
+      this._drawTopHud(ctx, state);
+
+      // 5. Lower bench master brass PLUCK / RESONATE lever
+      this._drawPluckLever(ctx, state);
+
+      // 6. Particles, soundwaves & floating callouts
+      particles.renderFront(ctx);
+
+      // 7. Brief stage-up workshop ribbon
+      if (this.stageBanner.timer > 0) {
+        const a = Math.min(1, this.stageBanner.timer < 0.5 ? this.stageBanner.timer / 0.5 : 1);
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.fillStyle = "rgba(38, 22, 12, 0.88)";
+        ctx.strokeStyle = "#f0cb78";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(450, 146, 380, 42, 21);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#fff1c7";
+        ctx.font = '700 18px "Palatino Linotype", Georgia, serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(this.stageBanner.text, 640, 168);
+        ctx.restore();
+      }
+
+      // 8. Pause Overlay
+      if (state.phase === Config.PHASES.PAUSED) {
+        this._drawPauseOverlay(ctx);
+      }
+    }
+
+    _drawTopHud(ctx, state) {
+      // Left: Score, Combo & Stage badge
+      ctx.save();
+      ctx.fillStyle = "rgba(26, 15, 8, 0.65)";
+      ctx.strokeStyle = "rgba(218, 174, 88, 0.48)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(24, 18, 272, 82, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#dfbc78";
+      ctx.font = '600 11px Consolas, "Courier New", monospace';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(`STAGE ${state.stage} · ${state.stageName.toUpperCase()}`, 40, 29);
+
+      ctx.fillStyle = "#fff0cc";
+      ctx.font = '700 32px "Palatino Linotype", Georgia, serif';
+      ctx.fillText(state.score.toLocaleString(), 40, 45);
+
+      const mult = this.context.store.getMultiplier();
+      ctx.fillStyle = state.combo >= 2 ? "#8ef0b8" : "#d9b77c";
+      ctx.font = '700 14px Consolas, "Courier New", monospace';
+      ctx.textAlign = "right";
+      ctx.fillText(`×${mult}`, 280, 52);
+      ctx.font = '600 11px Consolas, "Courier New", monospace';
+      ctx.fillText(`${state.combo} STREAK`, 280, 74);
+      ctx.restore();
+
+      // Center: Active Commission Scroll & Timer Bar
+      const order = state.activeOrder;
+      ctx.save();
+      ctx.fillStyle = "rgba(232, 212, 174, 0.94)";
+      ctx.strokeStyle = "#8c6124";
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.roundRect(354, 16, 572, 86, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner decorative parchment frame
+      ctx.strokeStyle = "rgba(92, 58, 24, 0.35)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(362, 22, 556, 74, 7);
+      ctx.stroke();
+
+      if (order) {
+        ctx.fillStyle = "#4b2c14";
+        ctx.font = '700 13px Consolas, "Courier New", monospace';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`COMMISSION #${state.ordersCompleted + 1}`, 378, 39);
+
+        ctx.fillStyle = "#2b1709";
+        ctx.font = '700 22px "Palatino Linotype", Georgia, serif';
+        ctx.fillText(order.title, 378, 66);
+
+        // Mini target aperture indicators on right side of commission scroll
+        order.requiredIds.forEach((id, idx) => {
+          const m = this.machines[id];
+          const cx = 736 + idx * 66;
+          const cy = 48;
+          const done = m.completed;
+          const ok = m.aligned;
+
+          ctx.fillStyle = done ? "#267048" : (ok ? "#318c5a" : "#3b2313");
+          ctx.strokeStyle = done || ok ? "#72e3a4" : "#b88234";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Target iris dot size preview
+          const dotR = done ? 10 : 5 + (order.targets[id] || 0.5) * 12;
+          ctx.fillStyle = done || ok ? "#b7ffd4" : "#ffd684";
+          ctx.beginPath();
+          ctx.arc(cx, cy, done ? 5 : dotR * 0.65, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#4a2c15";
+          ctx.font = '700 10px Consolas, "Courier New", monospace';
+          ctx.textAlign = "center";
+          ctx.fillText(m.spec.roman, cx, cy + 28);
+        });
+
+        // Countdown progress bar along bottom edge of scroll
+        const frac = this.orderDuration > 0 ? Math.max(0, Math.min(1, this.orderTimer / this.orderDuration)) : 0;
+        ctx.fillStyle = "rgba(58, 34, 16, 0.25)";
+        ctx.beginPath();
+        ctx.roundRect(374, 86, 532, 7, 4);
+        ctx.fill();
+
+        ctx.fillStyle = frac > 0.45 ? "#2fa568" : (frac > 0.22 ? "#d9821e" : "#c83b2b");
+        ctx.beginPath();
+        ctx.roundRect(374, 86, 532 * frac, 7, 4);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Right: 4 Tuning Pins (lives) + Mute & Pause buttons
+      ctx.save();
+      ctx.fillStyle = "rgba(26, 15, 8, 0.65)";
+      ctx.strokeStyle = "rgba(218, 174, 88, 0.48)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(984, 18, 134, 82, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#dfbc78";
+      ctx.font = '600 10px Consolas, "Courier New", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText("TUNING PINS", 1051, 29);
+
+      for (let i = 0; i < state.maxPins; i++) {
+        const px = 1009 + i * 28;
+        const py = 65;
+        const active = i < state.pinsRemaining;
+        ctx.fillStyle = active ? "#f4d27e" : "rgba(92, 62, 34, 0.45)";
+        ctx.strokeStyle = active ? "#5e3c10" : "rgba(180, 140, 88, 0.35)";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(px, py, 9.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (active) {
+          ctx.fillStyle = "#fff8e0";
+          ctx.beginPath();
+          ctx.arc(px - 2.5, py - 2.5, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+
+      this._drawCircleBtn(ctx, this.muteBtn, state.muted ? "OFF" : "SND", state.muted ? "#d98874" : "#f6db96");
+      this._drawCircleBtn(ctx, this.pauseBtn, "II", "#f6db96");
+    }
+
+    _drawCircleBtn(ctx, btn, label, color) {
+      ctx.save();
+      ctx.fillStyle = btn.hovered ? "rgba(96, 66, 28, 0.92)" : "rgba(38, 22, 12, 0.85)";
+      ctx.strokeStyle = btn.hovered ? "#fff0be" : "#a87a30";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(btn.x, btn.y, btn.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.font = '700 12px Consolas, "Courier New", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, btn.x, btn.y + 1);
+      ctx.restore();
+    }
+
+    _drawPluckLever(ctx, _state) {
+      const lev = Config.PLUCK_LEVER;
+      const alignedCount = this.machines.filter((m) => m.aligned).length;
+      const pressOffset = this.leverPressed * 5;
+      const y = lev.y + pressOffset;
+
+      ctx.save();
+      // Shadow
+      ctx.fillStyle = "rgba(8, 4, 2, 0.56)";
+      ctx.beginPath();
+      ctx.roundRect(lev.x - lev.width * 0.5 + 2, lev.y - lev.height * 0.5 + 8, lev.width, lev.height, 31);
+      ctx.fill();
+
+      const grad = ctx.createLinearGradient(0, y - lev.height * 0.5, 0, y + lev.height * 0.5);
+      if (alignedCount > 0) {
+        grad.addColorStop(0, this.leverHovered ? "#cbffe2" : "#9af5c2");
+        grad.addColorStop(0.55, "#36a86c");
+        grad.addColorStop(1, "#1a5c38");
+      } else {
+        grad.addColorStop(0, this.leverHovered ? "#ffecb4" : "#f2cf7c");
+        grad.addColorStop(0.55, "#b98026");
+        grad.addColorStop(1, "#66400e");
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.roundRect(lev.x - lev.width * 0.5, y - lev.height * 0.5, lev.width, lev.height, 31);
+      ctx.fill();
+
+      ctx.strokeStyle = alignedCount > 0 ? "#e8fff1" : "#4f320d";
+      ctx.lineWidth = 2.8;
+      ctx.stroke();
+
+      ctx.fillStyle = alignedCount > 0 ? "#0f2e1c" : "#261306";
+      ctx.font = '700 20px "Palatino Linotype", Georgia, serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const label = alignedCount >= 2
+        ? `RESONATE ×${alignedCount}!`
+        : (alignedCount === 1 ? "STRIKE NOTE" : "PLUCK  [SPACE]");
+      ctx.fillText(label, lev.x, y + 1);
+      ctx.restore();
+    }
+
+    _drawPauseOverlay(ctx) {
+      ctx.save();
+      ctx.fillStyle = "rgba(18, 10, 5, 0.72)";
+      ctx.fillRect(0, 0, Config.WORLD_WIDTH, Config.WORLD_HEIGHT);
+
+      ctx.fillStyle = "#331e11";
+      ctx.strokeStyle = "#d4a146";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(450, 198, 380, 344, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#fff1cf";
+      ctx.font = '700 36px "Palatino Linotype", Georgia, serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("Workshop Paused", 640, 266);
+
+      for (const b of this.pauseMenuBtns) {
+        ctx.fillStyle = b.hovered ? "#e0b052" : "#59381d";
+        ctx.strokeStyle = b.hovered ? "#fff5d2" : "#b88435";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(b.x - b.w * 0.5, b.y - b.h * 0.5, b.w, b.h, 26);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = b.hovered ? "#241307" : "#f7e5be";
+        ctx.font = '700 17px "Palatino Linotype", Georgia, serif';
+        ctx.fillText(b.label, b.x, b.y + 1);
+      }
+      ctx.restore();
+    }
+
+    _togglePause() {
+      const { store, audio } = this.context;
+      const phase = store.get().phase;
+      if (phase === Config.PHASES.PLAYING) {
+        audio.playLeverClick();
+        store.setPhase(Config.PHASES.PAUSED);
+      } else if (phase === Config.PHASES.PAUSED) {
+        audio.playLeverClick();
+        store.setPhase(Config.PHASES.PLAYING);
+      }
+    }
+
+    _pointInLever(x, y) {
+      const l = Config.PLUCK_LEVER;
+      return x >= l.x - l.width * 0.5 && x <= l.x + l.width * 0.5 && y >= l.y - l.height * 0.5 && y <= l.y + l.height * 0.5;
+    }
+
+    onKeyDown(code, _e, isRepeat) {
+      if (isRepeat) return;
+      const { store, audio, sceneManager } = this.context;
+
+      if (code === "KeyP" || code === "Escape") {
+        this._togglePause();
+        return;
+      }
+      if (code === "KeyM") {
+        const muted = store.toggleMute();
+        audio.setMuted(muted);
+        return;
+      }
+      if (code === "F3") {
+        store.toggleDebugHud();
+        return;
+      }
+
+      if (store.get().phase !== Config.PHASES.PLAYING) return;
+
+      if (code === "Space" || code === "Enter") {
+        this._triggerPluck(null);
+      } else if (code === "Digit1") {
+        store.selectMachine(0);
+        this.machines.forEach((m) => { m.selected = m.id === 0; });
+        this._triggerPluck(0);
+      } else if (code === "Digit2") {
+        store.selectMachine(1);
+        this.machines.forEach((m) => { m.selected = m.id === 1; });
+        this._triggerPluck(1);
+      } else if (code === "Digit3") {
+        store.selectMachine(2);
+        this.machines.forEach((m) => { m.selected = m.id === 2; });
+        this._triggerPluck(2);
+      } else if (code === "KeyR") {
+        sceneManager.switchTo("workshop");
+      }
+    }
+
+    onPointerDown(pointer) {
+      const { store, audio, sceneManager } = this.context;
+      audio.unlock();
+
+      // Pause overlay clicks
+      if (store.get().phase === Config.PHASES.PAUSED) {
+        for (const b of this.pauseMenuBtns) {
+          if (pointer.x >= b.x - b.w * 0.5 && pointer.x <= b.x + b.w * 0.5 && pointer.y >= b.y - b.h * 0.5 && pointer.y <= b.y + b.h * 0.5) {
+            audio.playLeverClick();
+            if (b.id === "resume") store.setPhase(Config.PHASES.PLAYING);
+            if (b.id === "restart") sceneManager.switchTo("workshop");
+            if (b.id === "title") sceneManager.switchTo("title");
+            return;
+          }
+        }
+        return;
+      }
+
+      // Corner controls
+      if (Math.hypot(pointer.x - this.muteBtn.x, pointer.y - this.muteBtn.y) <= this.muteBtn.r) {
+        const muted = store.toggleMute();
+        audio.setMuted(muted);
+        return;
+      }
+      if (Math.hypot(pointer.x - this.pauseBtn.x, pointer.y - this.pauseBtn.y) <= this.pauseBtn.r) {
+        this._togglePause();
+        return;
+      }
+
+      // Master Resonate / Pluck Lever
+      if (this._pointInLever(pointer.x, pointer.y)) {
+        this._triggerPluck(null);
+        return;
+      }
+
+      // Soundboard-Fret Aperture Machines
+      for (const m of this.machines) {
+        const zone = m.hitTest(pointer.x, pointer.y);
+        if (zone) {
+          store.selectMachine(m.id);
+          this.machines.forEach((other) => { other.selected = other.id === m.id; });
+          m.dragging = zone === "ring";
+          this.dragState = {
+            machineId: m.id,
+            mode: zone,
+            startY: pointer.y,
+            startAperture: m.aperture
+          };
+          return;
+        }
+      }
+    }
+
+    onPointerMove(pointer) {
+      const { store, audio, scaler } = this.context;
+
+      if (store.get().phase === Config.PHASES.PAUSED) {
+        let over = false;
+        for (const b of this.pauseMenuBtns) {
+          b.hovered = pointer.x >= b.x - b.w * 0.5 && pointer.x <= b.x + b.w * 0.5 && pointer.y >= b.y - b.h * 0.5 && pointer.y <= b.y + b.h * 0.5;
+          if (b.hovered) over = true;
+        }
+        scaler.canvas.style.cursor = over ? "pointer" : "default";
+        return;
+      }
+
+      if (this.dragState && this.dragState.mode === "ring") {
+        const m = this.machines[this.dragState.machineId];
+        // Smooth radial-or-vertical drag: vertical upward opens the brass iris
+        const delta = (this.dragState.startY - pointer.y) / 190;
+        const nextVal = this.dragState.startAperture + delta;
+        if (Math.abs(nextVal - m.aperture) > 0.008) {
+          m.setAperture(nextVal);
+          audio.playIrisTick(m.aperture);
+        }
+        scaler.canvas.style.cursor = "ns-resize";
+        return;
+      }
+
+      this.muteBtn.hovered = Math.hypot(pointer.x - this.muteBtn.x, pointer.y - this.muteBtn.y) <= this.muteBtn.r;
+      this.pauseBtn.hovered = Math.hypot(pointer.x - this.pauseBtn.x, pointer.y - this.pauseBtn.y) <= this.pauseBtn.r;
+      this.leverHovered = this._pointInLever(pointer.x, pointer.y);
+
+      let machineHover = null;
+      for (const m of this.machines) {
+        const z = m.hitTest(pointer.x, pointer.y);
+        m.hovered = Boolean(z);
+        if (z) machineHover = z;
+      }
+
+      if (this.muteBtn.hovered || this.pauseBtn.hovered || this.leverHovered || machineHover === "center") {
+        scaler.canvas.style.cursor = "pointer";
+      } else if (machineHover === "ring") {
+        scaler.canvas.style.cursor = "ns-resize";
+      } else {
+        scaler.canvas.style.cursor = "default";
+      }
+    }
+
+    onPointerUp(pointer) {
+      if (!this.dragState) return;
+      const m = this.machines[this.dragState.machineId];
+      m.dragging = false;
+
+      // Crisp tap on a machine rosette plucks that machine directly!
+      if (this.dragState.mode === "center" && pointer.movedDist < 16) {
+        this._triggerPluck(m.id);
+      }
+      this.dragState = null;
+    }
+
+    onWheel(wheel) {
+      if (this.context.store.get().phase !== Config.PHASES.PLAYING) return;
+      const dir = wheel.deltaY < 0 ? 1 : -1;
+      for (const m of this.machines) {
+        if (m.hitTest(wheel.x, wheel.y)) {
+          m.adjustAperture(dir * Config.WHEEL_DIAL_STEP);
+          this.context.store.selectMachine(m.id);
+          this.machines.forEach((other) => { other.selected = other.id === m.id; });
+          this.context.audio.playIrisTick(m.aperture);
+          return;
+        }
+      }
+      // Fallback: adjust currently selected machine
+      const sel = this.machines[this.context.store.get().selectedMachineId];
+      if (sel) {
+        sel.adjustAperture(dir * Config.WHEEL_DIAL_STEP);
+        this.context.audio.playIrisTick(sel.aperture);
+      }
+    }
+  }
+
+  LG.WorkshopScene = WorkshopScene;
+})(window.LuthierGame);
