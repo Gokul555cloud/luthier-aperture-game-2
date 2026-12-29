@@ -74,6 +74,10 @@ window.LuthierGame = window.LuthierGame || {};
       this.repositionTimer = 0;
       this.stationPos = this.machines[store.get().selectedMachineId].x;
 
+      // Dynamic string tension obstacles blocking bench routes in Level 2+
+      this.tensionObstacles = [];
+      this.tensionSpawnTimer = 4.5;
+
       this.machines.forEach((m, i) => {
         m.reset(Config.MACHINES[i].initialAperture);
         m.selected = i === store.get().selectedMachineId;
@@ -201,9 +205,31 @@ window.LuthierGame = window.LuthierGame || {};
       );
     }
 
+    _isRouteBlocked(fromId, toId) {
+      if (fromId === toId) return false;
+      const minId = Math.min(fromId, toId);
+      const maxId = Math.max(fromId, toId);
+      for (const ob of this.tensionObstacles) {
+        if (ob.phase === "active") {
+          // Divider 0 (x=455) sits between 0 and 1; Divider 1 (x=825) sits between 1 and 2
+          if (ob.dividerIdx === 0 && minId === 0 && maxId >= 1) return true;
+          if (ob.dividerIdx === 1 && minId <= 1 && maxId === 2) return true;
+        }
+      }
+      return false;
+    }
+
     _selectMachine(id, announce = true) {
-      const { store, audio, playerUI } = this.context;
+      const { store, audio, playerUI, engine, particles } = this.context;
       const prev = store.get().selectedMachineId;
+      if (store.get().stage >= 2 && this._isRouteBlocked(prev, id)) {
+        audio.playMissThud();
+        engine.addShake(3.2);
+        const divX = (prev === 0 || id === 0) ? 455 : 825;
+        particles.spawnFloatingText(divX, 420, "ROUTE BLOCKED!", "#ff745c", 18);
+        playerUI.notify("High-tension string blocking that bench route! Wait for it to slacken", "warn", 1.8);
+        return;
+      }
       store.selectMachine(id);
       this.machines.forEach((m) => {
         m.selected = m.id === id;
@@ -613,6 +639,36 @@ window.LuthierGame = window.LuthierGame || {};
         }
       }
 
+      // Dynamic string tension obstacles in Level 2+
+      if (store.get().stage >= 2 && this.nextOrderDelay <= 0) {
+        this.tensionSpawnTimer -= dt;
+        if (this.tensionSpawnTimer <= 0 && this.tensionObstacles.length < 1) {
+          this.tensionSpawnTimer = Math.max(3.8, 6.8 - store.get().stage * 0.5);
+          const divIdx = Math.random() < 0.5 ? 0 : 1;
+          this.tensionObstacles.push({
+            dividerIdx: divIdx,
+            x: divIdx === 0 ? 455 : 825,
+            phase: "warning", // "warning" -> "active"
+            timer: 1.6
+          });
+          audio.playIrisTick(0.95);
+          playerUI.notify("Tension wire warning! Reposition before route locks!", "warn", 1.6);
+        }
+      }
+      for (let i = this.tensionObstacles.length - 1; i >= 0; i--) {
+        const ob = this.tensionObstacles[i];
+        ob.timer -= dt;
+        if (ob.timer <= 0) {
+          if (ob.phase === "warning") {
+            ob.phase = "active";
+            ob.timer = 3.0;
+            audio.playPluck(164.81, 0.9, false);
+          } else {
+            this.tensionObstacles.splice(i, 1);
+          }
+        }
+      }
+
       // Commission timer countdown or brief inter-commission breath
       if (this.nextOrderDelay > 0) {
         this.nextOrderDelay -= dt;
@@ -666,6 +722,7 @@ window.LuthierGame = window.LuthierGame || {};
       // 3c. Level 2+ Multi-Bench Dividers & Active Station Marker
       if (state.stage >= 2) {
         this._drawExpandedBenches(ctx, state);
+        this._drawTensionObstacles(ctx);
       }
 
       // 4. The 3 Soundboard-Fret Aperture Machines (REST dimmed + subtle cavity dusk fade)
@@ -755,6 +812,46 @@ window.LuthierGame = window.LuthierGame || {};
       ctx.textBaseline = "middle";
       ctx.fillText(`STATION ${state.selectedMachineId + 1}`, sx, 576.5);
       ctx.restore();
+    }
+
+    _drawTensionObstacles(ctx) {
+      for (const ob of this.tensionObstacles) {
+        const isWarn = ob.phase === "warning";
+        const pulse = 0.6 + Math.sin(this.time * (isWarn ? 16 : 28)) * 0.4;
+        ctx.save();
+        ctx.strokeStyle = isWarn
+          ? `rgba(255, 190, 79, ${(0.55 + pulse * 0.35).toFixed(3)})`
+          : `rgba(255, 86, 68, ${(0.78 + pulse * 0.22).toFixed(3)})`;
+        ctx.lineWidth = isWarn ? 2.5 : 4.2;
+        if (isWarn) ctx.setLineDash([8, 6]);
+        ctx.shadowColor = isWarn ? "#ffbe4f" : "#ff4c38";
+        ctx.shadowBlur = isWarn ? 8 : 16;
+
+        // Vibrating high-tension string spanning across the bench route
+        ctx.beginPath();
+        const amp = isWarn ? 2.5 : 5.5;
+        ctx.moveTo(ob.x, 328);
+        ctx.quadraticCurveTo(ob.x + Math.sin(this.time * 42) * amp, 458, ob.x, 588);
+        ctx.stroke();
+
+        // Warning / Blocked badge
+        ctx.setLineDash([]);
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "rgba(24, 12, 8, 0.9)";
+        ctx.strokeStyle = isWarn ? "#ffbe4f" : "#ff6b57";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(ob.x - 42, 344, 84, 20, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isWarn ? "#ffe08a" : "#ff9b8f";
+        ctx.font = '700 9.5px Consolas, "Courier New", monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(isWarn ? "TENSION!" : "BLOCKED", ob.x, 354.5);
+        ctx.restore();
+      }
     }
 
     _drawTopHud(ctx, state) {
