@@ -31,6 +31,12 @@ window.LuthierGame = window.LuthierGame || {};
       this.displayFocus = Config.DEFAULT_FOCUS;
       this.focusVel = 0;
 
+      // Phase 09: Interactive 4-fret soundboard register (0..3 -> I..IV)
+      this.fret = 1;
+      this.displayFret = 1;
+      this.fretPulse = 0;
+      this.hoveredFret = -1;
+
       // Order target state
       this.target = null; // null if inactive in current commission
       this.tolerance = Config.BASE_TOLERANCE;
@@ -85,6 +91,10 @@ window.LuthierGame = window.LuthierGame || {};
       this.focus = Config.DEFAULT_FOCUS;
       this.displayFocus = Config.DEFAULT_FOCUS;
       this.focusVel = 0;
+      this.fret = 1;
+      this.displayFret = 1;
+      this.fretPulse = 0;
+      this.hoveredFret = -1;
       this.target = null;
       this.tolerance = Config.BASE_TOLERANCE;
       this.aligned = false;
@@ -250,6 +260,64 @@ window.LuthierGame = window.LuthierGame || {};
       }
     }
 
+    setFret(index, shiftAperture = true) {
+      const clamped = clamp(Math.round(index), 0, Config.FRETS.length - 1);
+      const spec = Config.FRETS[clamped];
+      this.fret = clamped;
+      this.fretPulse = 1.0;
+
+      // Physically pluck the matching tuned string wire inside the soundhole!
+      const s = this.strings[clamped];
+      if (s) {
+        s.amp = 9.5;
+        s.phase = 0;
+        s.glow = 1.0;
+      }
+
+      // Shift aperture smoothly toward this musical fret register preset
+      if (shiftAperture) {
+        this.setAperture(spec.aperturePreset);
+        this.pulseDial(spec.aperturePreset >= this.displayAperture ? 1 : -1);
+      }
+      return spec;
+    }
+
+    getRecommendedFret() {
+      if (this.target === null || this.completed) return -1;
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (const f of Config.FRETS) {
+        const d = Math.abs(this.target - f.aperturePreset);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = f.index;
+        }
+      }
+      return bestIdx;
+    }
+
+    _getFretStripBounds() {
+      const w = 132;
+      const h = 24;
+      return {
+        x: -w * 0.5,
+        y: this.radius - (this.id === 1 ? 26 : 24),
+        w,
+        h
+      };
+    }
+
+    hitTestFret(wx, wy) {
+      const dx = wx - this.x;
+      const dy = wy - this.y;
+      const b = this._getFretStripBounds();
+      if (dx >= b.x && dx <= b.x + b.w && dy >= b.y - 3 && dy <= b.y + b.h + 3) {
+        const rel = clamp((dx - b.x) / b.w, 0, 0.999);
+        return Math.floor(rel * Config.FRETS.length);
+      }
+      return -1;
+    }
+
     hitTest(wx, wy) {
       const dx = wx - this.x;
       const dy = wy - this.y;
@@ -257,6 +325,9 @@ window.LuthierGame = window.LuthierGame || {};
       // Upper-right knurled brass Focus collar thumbwheel
       const fPos = this._getFocusDialLocalPos();
       if (Math.hypot(dx - fPos.x, dy - fPos.y) <= 26) return "focus";
+
+      // Lower inlaid 4-fret soundboard selector strip
+      if (this.hitTestFret(wx, wy) !== -1) return "fret";
 
       const dist = Math.hypot(dx, dy);
       if (dist <= this.innerMaxRadius * 0.72) return "center";
@@ -276,13 +347,18 @@ window.LuthierGame = window.LuthierGame || {};
         this._evaluateAlignment();
       }
 
-      // Critically-damped spring animation for smooth, weighty circular iris blades
+      // Critically-damped spring animation tuned dynamically by active Fret register!
+      const fretSpec = Config.FRETS[this.fret] || Config.FRETS[1];
       const stepDt = Math.min(0.05, dt);
-      const apertureStiff = 260;
-      const apertureDamp = 29;
+      const apertureStiff = fretSpec.stiffness;
+      const apertureDamp = fretSpec.damping;
       const aForce = (this.aperture - this.displayAperture) * apertureStiff - this.apertureVel * apertureDamp;
       this.apertureVel += aForce * stepDt;
       this.displayAperture = clamp(this.displayAperture + this.apertureVel * stepDt, 0.0, 1.0);
+
+      // Smooth sliding brass capo interpolation across the 4-fret strip
+      this.displayFret += (this.fret - this.displayFret) * (1 - Math.exp(-16 * dt));
+      this.fretPulse = Math.max(0, this.fretPulse - dt * 3.0);
 
       // Smooth damped focus collar interpolation
       const fForce = (this.focus - this.displayFocus) * 240 - this.focusVel * 28;
@@ -560,6 +636,9 @@ window.LuthierGame = window.LuthierGame || {};
       if (this.target !== null && !this.completed && !this.aligned && (this.selected || this.hovered || this.dragging)) {
         this._drawDirectionCue(ctx, radius - 4, timeSeconds);
       }
+
+      // 8c. Interactive Inlaid 4-Fret Soundboard Capo Strip
+      this._drawFretStrip(ctx, timeSeconds);
 
       // 9. Engraved Brass Nameplate below the machine
       this._drawNameplate(ctx);
@@ -1234,6 +1313,86 @@ window.LuthierGame = window.LuthierGame || {};
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
+    }
+
+    _drawFretStrip(ctx, timeSeconds) {
+      const b = this._getFretStripBounds();
+      const segW = b.w / Config.FRETS.length;
+      const recFret = this.getRecommendedFret();
+
+      ctx.save();
+      // Recessed rosewood/ebony fingerboard strip
+      ctx.fillStyle = "rgba(18, 10, 6, 0.92)";
+      ctx.strokeStyle = this.fretPulse > 0.1 ? "#f6db96" : "#8f6528";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      // Draw each inlaid fret slot & brass fret wire divider
+      for (let i = 0; i < Config.FRETS.length; i++) {
+        const f = Config.FRETS[i];
+        const sx = b.x + i * segW;
+        const isCurrent = this.fret === i;
+        const isRec = recFret === i && !this.completed;
+        const isHover = this.hoveredFret === i;
+
+        if (isHover && !isCurrent) {
+          ctx.fillStyle = "rgba(246, 219, 150, 0.16)";
+          ctx.fillRect(sx + 1, b.y + 1, segW - 2, b.h - 2);
+        }
+
+        // Subtle glowing amber sweet-spot dot indicating nearest fret to target silhouette
+        if (isRec) {
+          const pulse = 0.65 + Math.sin(timeSeconds * 7) * 0.35;
+          ctx.fillStyle = `rgba(255, 198, 92, ${(0.88 * pulse).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sx + segW * 0.5, b.y + 5, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Brass fret divider wire
+        if (i > 0) {
+          ctx.strokeStyle = "rgba(224, 184, 104, 0.65)";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(sx, b.y + 2);
+          ctx.lineTo(sx, b.y + b.h - 2);
+          ctx.stroke();
+        }
+
+        // Roman numeral inlay label
+        ctx.fillStyle = isCurrent
+          ? "#241306"
+          : (isRec ? "#ffdf8c" : (isHover ? "#fff1cf" : "#b89c6c"));
+        ctx.font = '700 10px "Palatino Linotype", Georgia, serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(f.roman, sx + segW * 0.5, b.y + b.h * 0.56);
+      }
+
+      // Smooth sliding brass capo marker highlighting the active fret
+      const capoX = b.x + this.displayFret * segW + 2;
+      const capoGrad = ctx.createLinearGradient(0, b.y, 0, b.y + b.h);
+      capoGrad.addColorStop(0, this.fretPulse > 0.15 ? "#fff0be" : "#f0cd78");
+      capoGrad.addColorStop(1, "#a67022");
+      ctx.fillStyle = capoGrad;
+      ctx.globalAlpha = 0.88;
+      ctx.beginPath();
+      ctx.roundRect(capoX, b.y + 2, segW - 4, b.h - 4, 4);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // Redraw active Roman numeral crisply atop the sliding brass capo
+      const activeSpec = Config.FRETS[this.fret];
+      ctx.fillStyle = "#221105";
+      ctx.font = '700 10.5px "Palatino Linotype", Georgia, serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(activeSpec.roman, capoX + (segW - 4) * 0.5, b.y + b.h * 0.54);
+
       ctx.restore();
     }
 

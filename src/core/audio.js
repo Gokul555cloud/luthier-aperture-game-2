@@ -276,6 +276,26 @@ window.LuthierGame = window.LuthierGame || {};
         ping.stop(t + 0.24);
       }
     }
+
+    // Crisp woody fret-slide click + tuned string harmonic preview
+    playFretSlide(freq, fretIndex = 1) {
+      if (!this._ready()) return;
+      const t = this.ctx.currentTime;
+
+      const click = this.ctx.createOscillator();
+      const cg = this.ctx.createGain();
+      click.type = "triangle";
+      click.frequency.setValueAtTime(340 + fretIndex * 115, t);
+      click.frequency.exponentialRampToValueAtTime(180 + fretIndex * 70, t + 0.045);
+      cg.gain.setValueAtTime(0.08, t);
+      cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      click.connect(cg);
+      cg.connect(this.master);
+      click.start(t);
+      click.stop(t + 0.055);
+
+      this.playPluck(freq, 0.35 + fretIndex * 0.2, true);
+    }
   }
 
   LG.AcousticAudio = AcousticAudio;

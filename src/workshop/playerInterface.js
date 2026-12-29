@@ -146,6 +146,10 @@ window.LuthierGame = window.LuthierGame || {};
               } else {
                 text = `Click to preview ${m.spec.noteName} tone`;
               }
+            } else if (m.hoverZone === "fret" && m.hoveredFret >= 0) {
+              const fSpec = Config.FRETS[m.hoveredFret];
+              text = `Fret ${fSpec.roman} · ${fSpec.name} (${Math.round(fSpec.aperturePreset * 100)}%) · [F/G]`;
+              accent = m.getRecommendedFret() === m.hoveredFret ? "#72e3a4" : "#f6db96";
             } else if (m.hoverZone === "focus") {
               text = `Focus Collar (${Math.round(m.focus * 100)}%) · Drag ↑↓, Scroll, or [Z/X]`;
               accent = m.focus > 0.72 ? "#72e3a4" : "#ffd27a";
@@ -277,6 +281,7 @@ window.LuthierGame = window.LuthierGame || {};
         { keys: ["Tab"], codes: ["Tab"], label: "Cycle" },
         { keys: ["Q/A", "W/S", "E/D"], codes: ["KeyQ", "KeyA", "KeyW", "KeyS", "KeyE", "KeyD"], label: "Iris" },
         { keys: ["Z/X"], codes: ["KeyZ", "KeyX"], label: "Focus" },
+        { keys: ["F/G"], codes: ["KeyF", "KeyG", "BracketLeft", "BracketRight"], label: "Fret" },
         { keys: ["Shift"], codes: ["ShiftLeft", "ShiftRight"], label: "Fine" },
         { keys: ["Space"], codes: ["Space", "Enter"], label: "Pluck" },
         { keys: ["H"], codes: ["KeyH"], label: "Hints" }

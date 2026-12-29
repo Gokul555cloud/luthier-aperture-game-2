@@ -69,6 +69,7 @@ window.LuthierGame = window.LuthierGame || {};
       this.machines.forEach((m) => {
         m.hovered = false;
         m.hoverZone = null;
+        m.hoveredFret = -1;
         m.dragging = false;
         m.draggingFocus = false;
         m.activeKeyDir = 0;
@@ -149,6 +150,28 @@ window.LuthierGame = window.LuthierGame || {};
         duration
       );
       this.context.store.updateOrderTimer(duration, 1.0);
+    }
+
+    _applyFret(machineId, fretIndex) {
+      const { store, audio, particles, playerUI } = this.context;
+      const m = this.machines[machineId];
+      if (!m) return;
+      const fretSpec = m.setFret(fretIndex, true);
+      this._selectMachine(machineId, false);
+      const freq = m.spec.stringFreqs[fretSpec.index];
+      audio.playFretSlide(freq, fretSpec.index);
+      particles.spawnWaveRing(m.x, m.y, m.innerMaxRadius - 18, m.radius + 8, "rgba(255, 224, 146, 0.58)", 2.2, 0.42);
+      particles.spawnFloatingText(m.x, m.y + m.radius - 46, `FRET ${fretSpec.roman} · ${fretSpec.name}`, "#ffe8a3", 15);
+      store.syncMachine(m.id, {
+        aperture: m.aperture,
+        fret: m.fret,
+        clarity: m.getClarity()
+      });
+      playerUI.notify(
+        `${m.spec.roman} · ${m.spec.name} shifted to Fret ${fretSpec.roman} (${fretSpec.name}) — ${Math.round(fretSpec.aperturePreset * 100)}%`,
+        "select",
+        2.0
+      );
     }
 
     _selectMachine(id, announce = true) {
@@ -502,6 +525,7 @@ window.LuthierGame = window.LuthierGame || {};
         store.syncMachine(m.id, {
           aperture: m.aperture,
           focus: m.focus,
+          fret: m.fret,
           clarity: m.getClarity(),
           spatialAlign: m.silhouette.spatialAlign,
           captureReady: m.isCaptureReady(),
@@ -964,6 +988,16 @@ window.LuthierGame = window.LuthierGame || {};
       } else if (code === "Digit3") {
         playerUI.pulseKey("Digit3", 0.28);
         this._selectMachine(2, true);
+      } else if (code === "KeyF" || code === "BracketLeft") {
+        playerUI.pulseKey("KeyF", 0.26);
+        const selId = store.get().selectedMachineId;
+        const m = this.machines[selId];
+        if (m) this._applyFret(selId, m.fret - 1);
+      } else if (code === "KeyG" || code === "BracketRight") {
+        playerUI.pulseKey("KeyG", 0.26);
+        const selId = store.get().selectedMachineId;
+        const m = this.machines[selId];
+        if (m) this._applyFret(selId, m.fret + 1);
       } else if (code === "KeyR") {
         sceneManager.switchTo("workshop");
       }
@@ -1012,6 +1046,11 @@ window.LuthierGame = window.LuthierGame || {};
 
       // Soundboard-Fret Aperture Machines
       for (const m of this.machines) {
+        const fretIdx = m.hitTestFret(pointer.x, pointer.y);
+        if (fretIdx !== -1) {
+          this._applyFret(m.id, fretIdx);
+          return;
+        }
         const zone = m.hitTest(pointer.x, pointer.y);
         if (zone) {
           this._selectMachine(m.id, zone === "ring" || zone === "plate" || zone === "focus");
@@ -1078,13 +1117,15 @@ window.LuthierGame = window.LuthierGame || {};
 
       let machineHover = null;
       for (const m of this.machines) {
+        const fretHover = m.hitTestFret(pointer.x, pointer.y);
+        m.hoveredFret = fretHover;
         const z = m.hitTest(pointer.x, pointer.y);
         m.hovered = Boolean(z);
         m.hoverZone = z;
         if (z) machineHover = z;
       }
 
-      if (this.hintsBtn.hovered || this.muteBtn.hovered || this.pauseBtn.hovered || this.leverHovered || machineHover === "center" || machineHover === "plate") {
+      if (this.hintsBtn.hovered || this.muteBtn.hovered || this.pauseBtn.hovered || this.leverHovered || machineHover === "center" || machineHover === "plate" || machineHover === "fret") {
         scaler.canvas.style.cursor = "pointer";
       } else if (machineHover === "ring" || machineHover === "focus") {
         scaler.canvas.style.cursor = "ns-resize";

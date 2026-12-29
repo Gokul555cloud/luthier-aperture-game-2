@@ -66,6 +66,7 @@ window.LuthierGame = window.LuthierGame || {};
         noteName: m.noteName,
         aperture: m.initialAperture,
         focus: Config.DEFAULT_FOCUS,
+        fret: 1,
         clarity: 0,
         spatialAlign: 0,
         captureReady: false,
@@ -171,6 +172,7 @@ window.LuthierGame = window.LuthierGame || {};
         s.machines.forEach((m, idx) => {
           m.aperture = Config.MACHINES[idx].initialAperture;
           m.focus = Config.DEFAULT_FOCUS;
+          m.fret = 1;
           m.clarity = 0;
           m.spatialAlign = 0;
           m.captureReady = false;

@@ -92,6 +92,14 @@ window.LuthierGame.Config = {
   PLUCK_COOLDOWN: 0.22,
   SHOW_HINTS_DEFAULT: true,
 
+  // Four interactive soundboard fret stops influencing aperture alignment & machine response
+  FRETS: [
+    { index: 0, roman: "I",   name: "Root",   aperturePreset: 0.22, stiffness: 205, damping: 25 },
+    { index: 1, roman: "II",  name: "Third",  aperturePreset: 0.42, stiffness: 245, damping: 28 },
+    { index: 2, roman: "III", name: "Fifth",  aperturePreset: 0.62, stiffness: 295, damping: 30 },
+    { index: 3, roman: "IV",  name: "Octave", aperturePreset: 0.82, stiffness: 350, damping: 33 }
+  ],
+
   // Acoustic commission chord names by stage flavor
   STAGE_NAMES: [
     "Apprentice Bench",
