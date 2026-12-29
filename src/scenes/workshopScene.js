@@ -87,14 +87,16 @@ window.LuthierGame = window.LuthierGame || {};
       const stage = state.stage;
       const orderNum = state.ordersCompleted + 1;
 
-      // Phase 12: Order #1 is a calm, unhurried single-machine guided introduction (Tenor Cedar)
+      // Phase 12 & 13: Progressive Level 1 onboarding (1 -> 2 -> 3 machines) with generous light timing
       const isStarter = orderNum === 1;
       this.introActive = isStarter;
       if (isStarter) {
         this.introStep = 0;
       }
 
-      const requireCount = isStarter ? 1 : (orderNum === 2 ? 2 : (stage >= 2 || orderNum % 2 === 0 ? 3 : 2));
+      const requireCount = isStarter
+        ? 1
+        : (stage === 1 ? (orderNum === 2 ? 2 : 3) : (stage >= 2 || orderNum % 2 === 0 ? 3 : 2));
       const ids = [0, 1, 2];
       for (let i = ids.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -110,10 +112,11 @@ window.LuthierGame = window.LuthierGame || {};
         Config.MIN_ORDER_TIME,
         Config.BASE_ORDER_TIME - (stage - 1) * 1.45
       );
-      const duration = isStarter ? baseDur * 1.45 : baseDur;
+      const stage1TimeMult = isStarter ? 1.45 : (orderNum === 2 ? 1.28 : 1.20);
+      const duration = stage === 1 ? baseDur * stage1TimeMult : baseDur;
       const driftRate = stage >= Config.DRIFT_START_STAGE
         ? Math.min(0.085, (stage - 1) * 0.019)
-        : 0;
+        : (orderNum === 2 ? 0.008 : (orderNum === 3 ? 0.012 : 0));
 
       const targets = {};
       requiredIds.forEach((id) => {
@@ -402,7 +405,9 @@ window.LuthierGame = window.LuthierGame || {};
 
     _applyPressureSpike(amount, loud = true) {
       const { store, audio, particles, engine, playerUI } = this.context;
-      const res = this.pressureGauge.addPressure(amount);
+      // Low pressure growth during Level 1 so players can focus on light & alignment
+      const scaledAmount = store.get().stage === 1 ? amount * 0.55 : amount;
+      const res = this.pressureGauge.addPressure(scaledAmount);
       store.updatePressure(this.pressureGauge.pressure, res.zone);
 
       const isWarn = res.zone === "CRITICAL" || res.enteredCritical;
