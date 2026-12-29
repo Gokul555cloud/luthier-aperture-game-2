@@ -93,14 +93,14 @@ window.LuthierGame = window.LuthierGame || {};
       let pill = null;
 
       if (leverHovered) {
-        const alignedCount = machines.filter((m) => m.aligned).length;
+        const readyCount = machines.filter((m) => m.isCaptureReady()).length;
         pill = {
           x: Config.PLUCK_LEVER.x,
           y: Config.PLUCK_LEVER.y - 50,
-          text: alignedCount >= 2
-            ? `Strike ${alignedCount} tuned machines for Chord Bonus!`
-            : (alignedCount === 1 ? "Strike the tuned note  [Space]" : "Align a dial to the amber band first"),
-          accent: alignedCount > 0 ? "#72e3a4" : "#f6db96"
+          text: readyCount >= 2
+            ? `Snap ${readyCount} silhouettes for Chord Capture Bonus!`
+            : (readyCount === 1 ? "Capture aligned silhouette  [Space]" : "Focus silhouette & align inside reticle first"),
+          accent: readyCount > 0 ? "#72e3a4" : "#f6db96"
         };
       } else {
         for (const m of machines) {
@@ -202,19 +202,24 @@ window.LuthierGame = window.LuthierGame || {};
       let flash = this.lastAction.flash;
 
       if (this.lastAction.timer <= 0) {
-        const alignedCount = machines.filter((m) => m.aligned).length;
-        if (alignedCount >= 2) {
-          displayText = `${alignedCount} machines IN TUNE — Press [SPACE] or click RESONATE for a chord bonus!`;
+        const readyCount = machines.filter((m) => m.isCaptureReady()).length;
+        if (readyCount >= 2) {
+          displayText = `${readyCount} silhouettes READY — Press [SPACE] or click CAPTURE for a chord bonus!`;
           kind = "good";
-        } else if (alignedCount === 1) {
-          const a = machines.find((m) => m.aligned);
-          displayText = `${a.spec.roman} · ${a.spec.name} is IN TUNE — Click center or press [SPACE] to strike`;
+        } else if (readyCount === 1) {
+          const a = machines.find((m) => m.isCaptureReady());
+          displayText = `${a.spec.roman} · ${a.spec.name} is ALIGNED & SHARP — Click center or press [SPACE] to capture!`;
           kind = "good";
         } else if (selected && selected.target !== null && !selected.completed) {
-          const dir = selected.target > selected.aperture ? "▲ OPEN" : "▼ CLOSE";
-          const clarityPct = Math.round(selected.getClarity() * 100);
-          displayText = `${selected.spec.roman} · ${selected.spec.name} · ${selected.getFocusStateLabel()} (${clarityPct}%) — ${dir} to sharpen silhouette`;
-          kind = selected.getClarity() >= 0.62 ? "dial" : "neutral";
+          if (selected.aligned) {
+            displayText = `${selected.spec.roman} · ${selected.spec.name} sharp — wait for silhouette to cross center reticle!`;
+            kind = "dial";
+          } else {
+            const dir = selected.target > selected.aperture ? "▲ OPEN" : "▼ CLOSE";
+            const clarityPct = Math.round(selected.getClarity() * 100);
+            displayText = `${selected.spec.roman} · ${selected.spec.name} · ${selected.getFocusStateLabel()} (${clarityPct}%) — ${dir} to sharpen silhouette`;
+            kind = selected.getClarity() >= 0.62 ? "dial" : "neutral";
+          }
         } else {
           const next = machines.find((m) => m.target !== null && !m.completed);
           if (next) {

@@ -96,10 +96,10 @@ window.LuthierGame = window.LuthierGame || {};
 
       // Stats grid
       const stats = [
+        { label: "CAPTURED", value: state.silhouettesCaptured },
         { label: "COMMISSIONS", value: state.ordersCompleted },
         { label: "CHORDS FORGED", value: state.chordsForged },
-        { label: "PEAK STREAK", value: state.peakCombo },
-        { label: "STAGE", value: state.stage }
+        { label: "PEAK STREAK", value: state.peakCombo }
       ];
       stats.forEach((st, i) => {
         const sx = 415 + i * 150;

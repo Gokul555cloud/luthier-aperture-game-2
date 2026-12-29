@@ -69,8 +69,13 @@ window.LuthierGame = window.LuthierGame || {};
       // Visual pulse / feedback
       this.flash = 0;
       this.rejectFlash = 0;
+      this.shutterSnap = 0; // brief tactile circular shutter blink on capture
       this.glowPulse = 0;
       this.bezelAngle = 0;
+
+      // Phase 06: Moving silhouette target entity inside aperture viewing area
+      this.silhouette = new LG.SilhouetteTarget(this.id);
+      this.wasCaptureReady = false;
     }
 
     reset(initialAperture = this.spec.initialAperture) {
@@ -88,7 +93,10 @@ window.LuthierGame = window.LuthierGame || {};
       this.driftRate = 0;
       this.flash = 0;
       this.rejectFlash = 0;
+      this.shutterSnap = 0;
       this.hoverZone = null;
+      this.wasCaptureReady = false;
+      this.silhouette.clear();
       this.draggingFocus = false;
       this.selectPulse = 0;
       this.dialPulse = 0;
@@ -104,13 +112,15 @@ window.LuthierGame = window.LuthierGame || {};
       }
     }
 
-    setOrderTarget(target, tolerance, driftRate = 0) {
+    setOrderTarget(target, tolerance, driftRate = 0, stage = 1, orderIndex = 0) {
       this.target = target;
       this.tolerance = tolerance;
       this.completed = false;
       this.driftRate = driftRate;
       this._evaluateAlignment();
       this.wasAligned = this.aligned;
+      this.silhouette.spawn(stage, orderIndex);
+      this.wasCaptureReady = false;
     }
 
     clearTarget() {
@@ -119,6 +129,8 @@ window.LuthierGame = window.LuthierGame || {};
       this.wasAligned = false;
       this.completed = false;
       this.driftRate = 0;
+      this.wasCaptureReady = false;
+      this.silhouette.clear();
     }
 
     setAperture(value) {
@@ -158,12 +170,16 @@ window.LuthierGame = window.LuthierGame || {};
       this.aligned = dist <= this.getEffectiveTolerance();
     }
 
+    isCaptureReady() {
+      return Boolean(this.target !== null && !this.completed && this.silhouette.captureReady);
+    }
+
     getAccuracy() {
       if (this.target === null) return 0;
-      const dist = Math.abs(this.aperture - this.target);
-      const baseAcc = clamp(1 - dist / (this.getEffectiveTolerance() * 1.15), 0, 1);
+      const clarity = this.getClarity();
+      const capAcc = this.silhouette.getCaptureAccuracy(clarity);
       // Sharp focus elevates acoustic purity reading slightly
-      return clamp(baseAcc * (0.85 + this.focus * 0.22), 0, 1);
+      return clamp(capAcc * (0.88 + this.focus * 0.18), 0, 1);
     }
 
     // Optical-acoustic silhouette clarity (0 = heavily blurred/ghosted, 1 = razor sharp)
@@ -187,10 +203,10 @@ window.LuthierGame = window.LuthierGame || {};
 
     getFocusStateLabel() {
       if (this.target === null) return "REST";
-      if (this.completed) return "RINGING";
+      if (this.completed) return "CAPTURED";
+      if (this.silhouette.captureReady) return "CAPTURE!";
       const c = this.getClarity();
-      if (this.aligned && c >= 0.78) return "SHARP";
-      if (this.aligned) return "LOCKED";
+      if (this.aligned) return "ALIGN…";
       if (c >= 0.62) return "SOFT";
       if (c >= 0.30) return "HAZY";
       return "BLUR";
@@ -227,6 +243,8 @@ window.LuthierGame = window.LuthierGame || {};
       this.centerPress = 1.0;
       if (isSuccess) {
         this.flash = 1.0;
+        this.shutterSnap = 1.0;
+        this.silhouette.markCaptured();
       } else if (isMiss) {
         this.rejectFlash = 1.0;
       }
@@ -278,6 +296,7 @@ window.LuthierGame = window.LuthierGame || {};
       this.glowPulse += (targetGlow - this.glowPulse) * (1 - Math.exp(-9 * dt));
       this.flash = Math.max(0, this.flash - dt * 2.2);
       this.rejectFlash = Math.max(0, this.rejectFlash - dt * 2.8);
+      this.shutterSnap = Math.max(0, this.shutterSnap - dt * 4.4);
       this.selectPulse = Math.max(0, this.selectPulse - dt * 2.8);
       this.dialPulse = Math.max(0, this.dialPulse - dt * 3.8);
       this.focusPulse = Math.max(0, this.focusPulse - dt * 3.6);
@@ -302,14 +321,28 @@ window.LuthierGame = window.LuthierGame || {};
         s.glow = Math.max(this.aligned ? 0.52 : 0, s.glow - dt * 1.4);
       }
 
+      // Update moving silhouette target inside aperture viewing area
+      const clarity = this.getClarity();
+      this.silhouette.update(dt, {
+        clarity,
+        focus: this.displayFocus,
+        apertureAligned: this.aligned,
+        freeze: !canDrift
+      });
+
       const justAligned = this.aligned && !this.wasAligned;
+      const justCaptureReady = this.silhouette.captureReady && !this.wasCaptureReady;
       this.wasAligned = this.aligned;
-      return { justAligned };
+      this.wasCaptureReady = this.silhouette.captureReady;
+      return { justAligned, justCaptureReady };
     }
 
     render(ctx, timeSeconds = 0, options = {}) {
       const { x, y, radius } = this;
-      const openRadius = this.innerMinRadius + (this.innerMaxRadius - this.innerMinRadius) * this.displayAperture;
+      const baseOpenR = this.innerMinRadius + (this.innerMaxRadius - this.innerMinRadius) * this.displayAperture;
+      // Tactile circular shutter blink squeezes momentarily inward on capture snap
+      const snapDip = this.shutterSnap > 0 ? Math.sin(this.shutterSnap * Math.PI) * 0.44 : 0;
+      const openRadius = Math.max(this.innerMinRadius * 0.85, baseOpenR * (1 - snapDip));
       this.restingVisual = Boolean(options.showRestDim && this.target === null);
 
       ctx.save();
@@ -768,7 +801,7 @@ window.LuthierGame = window.LuthierGame || {};
         }
       };
 
-      // Subtle horizontal rangefinder alignment centerline
+      // Subtle horizontal rangefinder alignment centerline + central Capture Reticle Ring
       ctx.save();
       ctx.strokeStyle = isLocked
         ? "rgba(114, 227, 164, 0.42)"
@@ -780,6 +813,25 @@ window.LuthierGame = window.LuthierGame || {};
       ctx.lineTo(openR * 0.85, 0);
       ctx.stroke();
       ctx.restore();
+
+      // Central Capture Reticle Ring & moving target motion trail
+      this.silhouette.renderReticle(ctx, this.displayFocus, timeSeconds);
+      this.silhouette.renderTrail(ctx, primaryColor);
+
+      // Translate entire moving silhouette target to its live cavity coordinates
+      ctx.save();
+      ctx.translate(this.silhouette.x, this.silhouette.y);
+
+      // Capture-ready pulse highlight aura behind the moving silhouette
+      if (this.silhouette.captureReady && !this.completed) {
+        const capGlow = ctx.createRadialGradient(0, 0, 4, 0, 0, 34);
+        capGlow.addColorStop(0, "rgba(124, 255, 182, 0.36)");
+        capGlow.addColorStop(1, "rgba(124, 255, 182, 0)");
+        ctx.fillStyle = capGlow;
+        ctx.beginPath();
+        ctx.arc(0, 0, 34, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       // Split-image rangefinder double-ghost silhouettes when defocused / misaligned
       if (Math.abs(ghostOffset) > 1.2) {
@@ -810,7 +862,7 @@ window.LuthierGame = window.LuthierGame || {};
       if (supportsFilter && blurPx >= 0.4) {
         ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
       }
-      if (isLocked) {
+      if (isLocked || this.silhouette.captureReady) {
         ctx.shadowColor = "#72e3a4";
         ctx.shadowBlur = 14 + Math.sin(timeSeconds * 8) * 4;
       } else if (clarity >= 0.65) {
@@ -827,7 +879,7 @@ window.LuthierGame = window.LuthierGame || {};
         ctx.stroke();
       }
 
-      ctx.strokeStyle = primaryColor;
+      ctx.strokeStyle = this.silhouette.captureReady ? "#b8ffd6" : primaryColor;
       ctx.lineWidth = isLocked ? 3.2 : (2.6 + (1 - clarity) * 1.8);
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -839,7 +891,7 @@ window.LuthierGame = window.LuthierGame || {};
       if (clarity >= 0.55) {
         ctx.filter = "none";
         ctx.shadowBlur = 0;
-        ctx.strokeStyle = isLocked ? "#ebfff3" : "#fff6d6";
+        ctx.strokeStyle = isLocked || this.silhouette.captureReady ? "#ebfff3" : "#fff6d6";
         ctx.lineWidth = 1.2;
         ctx.globalAlpha = clamp((clarity - 0.55) / 0.45, 0, 1) * 0.92;
         traceEmblem(ctx);
@@ -847,14 +899,14 @@ window.LuthierGame = window.LuthierGame || {};
       }
       ctx.restore();
 
-      // Alignment corner lock brackets snapping tight inside soundhole when sharp
-      if (clarity >= 0.72 || this.completed) {
-        const snap = clamp((clarity - 0.72) / 0.28, 0, 1);
-        const box = 28 + (1 - snap) * 14;
+      // Alignment corner lock brackets snapping tight around the moving silhouette when ready
+      if (clarity >= 0.72 || this.silhouette.captureReady || this.completed) {
+        const snap = this.silhouette.captureReady ? 1 : clamp((clarity - 0.72) / 0.28, 0, 1);
+        const box = 26 + (1 - snap) * 12;
         const tick = 7;
         ctx.save();
-        ctx.strokeStyle = isLocked ? "#8ef0b8" : "#ffe08a";
-        ctx.lineWidth = isLocked ? 2.2 : 1.5;
+        ctx.strokeStyle = this.silhouette.captureReady || this.completed ? "#8ef0b8" : "#ffe08a";
+        ctx.lineWidth = this.silhouette.captureReady || this.completed ? 2.4 : 1.5;
         ctx.globalAlpha = 0.35 + snap * 0.65;
         [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy]) => {
           ctx.beginPath();
@@ -865,6 +917,9 @@ window.LuthierGame = window.LuthierGame || {};
         });
         ctx.restore();
       }
+
+      // End moving silhouette transform
+      ctx.restore();
     }
 
     _drawIrisBlades(ctx, openR, outerR) {

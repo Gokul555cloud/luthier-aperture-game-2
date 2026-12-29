@@ -43,6 +43,7 @@ window.LuthierGame = window.LuthierGame || {};
       stage: 1,
       stageName: Config.STAGE_NAMES[0],
       ordersCompleted: 0,
+      silhouettesCaptured: 0,
       chordsForged: 0,
       perfectStrikes: 0,
       pinsRemaining: Config.STARTING_PINS,
@@ -62,6 +63,8 @@ window.LuthierGame = window.LuthierGame || {};
         aperture: m.initialAperture,
         focus: Config.DEFAULT_FOCUS,
         clarity: 0,
+        spatialAlign: 0,
+        captureReady: false,
         target: null,
         tolerance: Config.BASE_TOLERANCE,
         aligned: false,
@@ -148,6 +151,7 @@ window.LuthierGame = window.LuthierGame || {};
         s.stage = 1;
         s.stageName = Config.STAGE_NAMES[0];
         s.ordersCompleted = 0;
+        s.silhouettesCaptured = 0;
         s.chordsForged = 0;
         s.perfectStrikes = 0;
         s.pinsRemaining = Config.STARTING_PINS;
@@ -160,6 +164,8 @@ window.LuthierGame = window.LuthierGame || {};
           m.aperture = Config.MACHINES[idx].initialAperture;
           m.focus = Config.DEFAULT_FOCUS;
           m.clarity = 0;
+          m.spatialAlign = 0;
+          m.captureReady = false;
           m.target = null;
           m.tolerance = Config.BASE_TOLERANCE;
           m.aligned = false;
@@ -193,12 +199,15 @@ window.LuthierGame = window.LuthierGame || {};
       Object.assign(target, patch);
     }
 
-    recordScore(points, { comboDelta = 1, isChord = false, isPerfect = false, orderDone = false } = {}) {
+    recordScore(points, { comboDelta = 1, isChord = false, isPerfect = false, orderDone = false, capturedCount = 0 } = {}) {
       let persistedDirty = false;
       this._commit((s) => {
         s.score += Math.round(points);
         if (comboDelta > 0) {
           s.combo += comboDelta;
+        }
+        if (capturedCount > 0) {
+          s.silhouettesCaptured += capturedCount;
         }
         if (s.combo > s.peakCombo) s.peakCombo = s.combo;
         if (s.combo > s.bestCombo) {

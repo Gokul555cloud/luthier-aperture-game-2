@@ -115,7 +115,7 @@ window.LuthierGame = window.LuthierGame || {};
 
       this.machines.forEach((m) => {
         if (Object.prototype.hasOwnProperty.call(targets, m.id)) {
-          m.setOrderTarget(targets[m.id], tolerance, driftRate);
+          m.setOrderTarget(targets[m.id], tolerance, driftRate, stage, state.ordersCompleted);
         } else {
           m.clearTarget();
         }
@@ -123,6 +123,8 @@ window.LuthierGame = window.LuthierGame || {};
           aperture: m.aperture,
           focus: m.focus,
           clarity: m.getClarity(),
+          spatialAlign: m.silhouette.spatialAlign,
+          captureReady: m.isCaptureReady(),
           target: m.target,
           tolerance: m.tolerance,
           aligned: m.aligned,
@@ -177,9 +179,20 @@ window.LuthierGame = window.LuthierGame || {};
         ? [this.machines[specificMachineId]]
         : this.machines.filter((m) => m.target !== null && !m.completed);
 
-      const alignedNow = targetsToCheck.filter((m) => m.aligned);
+      // Phase 06: Capture requires BOTH focus clarity AND moving silhouette alignment!
+      const alignedNow = targetsToCheck.filter((m) => m.isCaptureReady());
       const order = store.get().activeOrder;
       if (!order) return;
+
+      // Helpful non-punishing feedback when iris is sharp but silhouette hasn't entered reticle yet
+      if (alignedNow.length === 0) {
+        const waitingAlign = targetsToCheck.some((m) => m.aligned && !m.silhouette.captureReady);
+        if (waitingAlign) {
+          audio.playIrisTick(0.45);
+          playerUI.notify("Sharp! Wait for the moving silhouette to cross the center reticle", "dial", 1.8);
+          return;
+        }
+      }
 
       // Tapping an already-ringing or resting machine plays a gentle musical note without penalty
       if (specificMachineId !== null) {
@@ -218,11 +231,11 @@ window.LuthierGame = window.LuthierGame || {};
           particles.spawnFloatingText(
             m.x,
             m.y - 64,
-            isPerfect ? "PURE!" : "TUNED",
+            isPerfect ? "PERFECT CAPTURE!" : "CAPTURED!",
             isPerfect ? "#fff0b0" : "#8ef0b8",
-            isPerfect ? 26 : 21
+            isPerfect ? 24 : 21
           );
-          store.syncMachine(m.id, { aligned: false, locked: true });
+          store.syncMachine(m.id, { aligned: false, captureReady: false, locked: true });
         });
 
         // Sympathetic golden arcs between simultaneously struck machines
@@ -266,7 +279,8 @@ window.LuthierGame = window.LuthierGame || {};
           comboDelta: alignedNow.length,
           isChord: alignedNow.length >= 2,
           isPerfect: isPerfectAny,
-          orderDone
+          orderDone,
+          capturedCount: alignedNow.length
         });
 
         if (orderDone) {
@@ -405,18 +419,22 @@ window.LuthierGame = window.LuthierGame || {};
         }
       }
 
-      // Update each aperture machine & check sweet-spot entry chimes
+      // Update each aperture machine & check sweet-spot / capture-ready lock chimes
       for (const m of this.machines) {
         const res = m.update(dt, this.time, this.nextOrderDelay <= 0);
-        if (res.justAligned) {
+        if (res.justCaptureReady) {
           audio.playSweetSpotLock(m.spec.stringFreqs[2]);
-          particles.spawnWaveRing(m.x, m.y, m.innerMaxRadius - 12, m.radius + 14, "rgba(114, 227, 164, 0.72)", 2.5, 0.42);
-          playerUI.notify(`${m.spec.roman} · ${m.spec.name} locked ${m.getFocusStateLabel()} (${Math.round(m.getClarity() * 100)}%)!`, "good", 1.6);
+          particles.spawnWaveRing(m.x, m.y, m.innerMaxRadius - 14, m.radius + 14, "rgba(114, 227, 164, 0.80)", 2.8, 0.38);
+          playerUI.notify(`${m.spec.roman} · ${m.spec.name} CAPTURE READY — press [SPACE] or click center!`, "good", 1.5);
+        } else if (res.justAligned) {
+          audio.playIrisTick(0.92);
         }
         store.syncMachine(m.id, {
           aperture: m.aperture,
           focus: m.focus,
           clarity: m.getClarity(),
+          spatialAlign: m.silhouette.spatialAlign,
+          captureReady: m.isCaptureReady(),
           target: m.target,
           tolerance: m.tolerance,
           aligned: m.aligned,
@@ -675,7 +693,7 @@ window.LuthierGame = window.LuthierGame || {};
 
     _drawPluckLever(ctx, _state) {
       const lev = Config.PLUCK_LEVER;
-      const alignedCount = this.machines.filter((m) => m.aligned).length;
+      const alignedCount = this.machines.filter((m) => m.isCaptureReady()).length;
       const pressOffset = this.leverPressed * 5;
       const y = lev.y + pressOffset;
 
@@ -710,8 +728,8 @@ window.LuthierGame = window.LuthierGame || {};
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const label = alignedCount >= 2
-        ? `RESONATE ×${alignedCount}!`
-        : (alignedCount === 1 ? "STRIKE NOTE" : "PLUCK  [SPACE]");
+        ? `CAPTURE ×${alignedCount}!`
+        : (alignedCount === 1 ? "SNAP CAPTURE" : "SNAP  [SPACE]");
       ctx.fillText(label, lev.x, y + 1);
       ctx.restore();
     }
