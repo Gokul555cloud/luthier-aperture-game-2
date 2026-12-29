@@ -201,7 +201,9 @@ window.LuthierGame = window.LuthierGame || {};
               text = `Focus Collar (${Math.round(m.focus * 100)}%) · Drag ↑↓, Scroll, or [Z/X]`;
               accent = m.focus > 0.72 ? "#72e3a4" : "#ffd27a";
             } else if (m.hoverZone === "plate") {
-              text = `Click or press [${m.spec.keyLabel}] to Select`;
+              text = state.stage >= 2
+                ? `Click or [${m.spec.keyLabel}] to Move to Bench ${m.spec.roman}`
+                : `Click or press [${m.spec.keyLabel}] to Select`;
               accent = "#f6db96";
             } else {
               const dirTxt = isActiveTarget && !m.aligned

@@ -70,9 +70,13 @@ window.LuthierGame = window.LuthierGame || {};
       this.introStep = 0;
       this.introActive = startStage === 1 && s.ordersCompleted === 0;
 
+      // Phase 15: Multi-node station repositioning in Level 2+
+      this.repositionTimer = 0;
+      this.stationPos = this.machines[store.get().selectedMachineId].x;
+
       this.machines.forEach((m, i) => {
         m.reset(Config.MACHINES[i].initialAperture);
-        m.selected = i === 1;
+        m.selected = i === store.get().selectedMachineId;
       });
 
       this._spawnNextOrder();
@@ -207,12 +211,22 @@ window.LuthierGame = window.LuthierGame || {};
       const chosen = this.machines[id];
       if (chosen) {
         chosen.pulseSelect();
+        if (prev !== id && store.get().stage >= 2) {
+          this.repositionTimer = 0.16;
+          audio.playLeverClick();
+        }
         if (announce && prev !== id) {
           audio.playIrisTick(0.88);
           const status = chosen.target === null
             ? "REST"
-            : (chosen.completed ? "RINGING" : (chosen.aligned ? "IN TUNE" : `${Math.round(chosen.aperture * 100)}%`));
-          playerUI.notify(`Selected ${chosen.spec.roman} · ${chosen.spec.name} (${status})`, "select", 1.8);
+            : (chosen.completed ? "CAPTURED" : (chosen.isCaptureReady() ? "CAPTURE!" : `${Math.round(chosen.aperture * 100)}%`));
+          playerUI.notify(
+            store.get().stage >= 2
+              ? `Moved to Bench ${chosen.spec.roman} · ${chosen.spec.name} (${status})`
+              : `Selected ${chosen.spec.roman} · ${chosen.spec.name} (${status})`,
+            "select",
+            1.8
+          );
         }
       }
     }
@@ -493,8 +507,15 @@ window.LuthierGame = window.LuthierGame || {};
       store.updatePressure(this.pressureGauge.pressure, this.pressureGauge.getZone());
 
       if (this.pluckCooldown > 0) this.pluckCooldown = Math.max(0, this.pluckCooldown - dt);
+      if (this.repositionTimer > 0) this.repositionTimer = Math.max(0, this.repositionTimer - dt);
       if (this.leverPressed > 0) this.leverPressed = Math.max(0, this.leverPressed - dt * 5.2);
       if (this.stageBanner.timer > 0) this.stageBanner.timer = Math.max(0, this.stageBanner.timer - dt);
+
+      // Smoothly glide Luthier station marker to active bench node
+      const activeM = this.machines[store.get().selectedMachineId];
+      if (activeM) {
+        this.stationPos += (activeM.x - this.stationPos) * (1 - Math.exp(-18 * dt));
+      }
 
       // Reset live keyboard indicator states before polling
       for (const m of this.machines) {
@@ -642,6 +663,11 @@ window.LuthierGame = window.LuthierGame || {};
       // 3b. Central Brass Pressure Gauge (mounted atop acoustic manifold bridge)
       this.pressureGauge.render(ctx, this.time);
 
+      // 3c. Level 2+ Multi-Bench Dividers & Active Station Marker
+      if (state.stage >= 2) {
+        this._drawExpandedBenches(ctx, state);
+      }
+
       // 4. The 3 Soundboard-Fret Aperture Machines (REST dimmed + subtle cavity dusk fade)
       for (const m of this.machines) {
         m.render(ctx, this.time, { showRestDim: true, lightLevel: lightLv });
@@ -700,6 +726,35 @@ window.LuthierGame = window.LuthierGame || {};
           machines: this.machines
         });
       }
+    }
+
+    _drawExpandedBenches(ctx, state) {
+      ctx.save();
+      // Distinct acoustic bench joinery dividers separating West, Center & East benches
+      [455, 825].forEach((bx) => {
+        ctx.fillStyle = "rgba(14, 7, 3, 0.72)";
+        ctx.fillRect(bx - 5, 328, 10, 260);
+        ctx.strokeStyle = "rgba(218, 174, 88, 0.32)";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx - 5, 328, 10, 260);
+      });
+
+      // Active Luthier Station brass rail indicator gliding between benches
+      const sx = this.stationPos;
+      ctx.fillStyle = "rgba(246, 219, 150, 0.16)";
+      ctx.strokeStyle = "#f6db96";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(sx - 56, 566, 112, 20, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#fff1cf";
+      ctx.font = '700 9.5px Consolas, "Courier New", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`STATION ${state.selectedMachineId + 1}`, sx, 576.5);
+      ctx.restore();
     }
 
     _drawTopHud(ctx, state) {
