@@ -66,7 +66,9 @@ window.LuthierGame = window.LuthierGame || {};
         m.hovered = false;
         m.hoverZone = null;
         m.dragging = false;
+        m.draggingFocus = false;
         m.activeKeyDir = 0;
+        m.activeFocusKeyDir = 0;
       });
       this.context.scaler.canvas.style.cursor = "default";
     }
@@ -119,6 +121,7 @@ window.LuthierGame = window.LuthierGame || {};
         }
         this.context.store.syncMachine(m.id, {
           aperture: m.aperture,
+          focus: m.focus,
           target: m.target,
           tolerance: m.tolerance,
           aligned: m.aligned,
@@ -205,7 +208,7 @@ window.LuthierGame = window.LuthierGame || {};
           m.wasAligned = false;
           m.pluck(1.15, true, false);
 
-          const base = isPerfect ? 140 : 95;
+          const base = Math.round((isPerfect ? 140 : 95) * m.getFocusBonus());
           strikePoints += base;
           struckFreqs.push(m.spec.stringFreqs[1]);
 
@@ -346,10 +349,12 @@ window.LuthierGame = window.LuthierGame || {};
       // Reset live keyboard indicator states before polling
       for (const m of this.machines) {
         m.activeKeyDir = 0;
+        m.activeFocusKeyDir = 0;
       }
 
       const fineMod = input.isKeyDown("ShiftLeft") || input.isKeyDown("ShiftRight");
       const speed = Config.KEY_DIAL_SPEED * (fineMod ? Config.FINE_DIAL_MULT : 1);
+      const focusSpeed = Config.KEY_FOCUS_SPEED * (fineMod ? Config.FINE_DIAL_MULT : 1);
 
       // Keyboard continuous aperture dialing: Q/A (M1), W/S (M2), E/D (M3)
       const dialBindings = [
@@ -371,7 +376,7 @@ window.LuthierGame = window.LuthierGame || {};
         }
       }
 
-      // Arrow key adjusts currently selected machine
+      // Arrow key adjusts currently selected machine aperture
       const arrowUp = input.isKeyDown("ArrowUp") || input.isKeyDown("ArrowRight");
       const arrowDown = input.isKeyDown("ArrowDown") || input.isKeyDown("ArrowLeft");
       if (arrowUp !== arrowDown) {
@@ -385,6 +390,20 @@ window.LuthierGame = window.LuthierGame || {};
         }
       }
 
+      // Z / X keys adjust optical-acoustic Focus collar on currently selected machine
+      const focusUp = input.isKeyDown("KeyX");
+      const focusDown = input.isKeyDown("KeyZ");
+      if (focusUp !== focusDown) {
+        const dir = focusUp ? 1 : -1;
+        const m = this.machines[store.get().selectedMachineId];
+        if (m) {
+          m.adjustFocus(dir * focusSpeed * dt);
+          m.activeFocusKeyDir = dir;
+          m.pulseFocus();
+          audio.playIrisTick(0.25 + m.focus * 0.65);
+        }
+      }
+
       // Update each aperture machine & check sweet-spot entry chimes
       for (const m of this.machines) {
         const res = m.update(dt, this.time, this.nextOrderDelay <= 0);
@@ -395,6 +414,7 @@ window.LuthierGame = window.LuthierGame || {};
         }
         store.syncMachine(m.id, {
           aperture: m.aperture,
+          focus: m.focus,
           target: m.target,
           tolerance: m.tolerance,
           aligned: m.aligned,
@@ -835,14 +855,16 @@ window.LuthierGame = window.LuthierGame || {};
       for (const m of this.machines) {
         const zone = m.hitTest(pointer.x, pointer.y);
         if (zone) {
-          this._selectMachine(m.id, zone === "ring" || zone === "plate");
+          this._selectMachine(m.id, zone === "ring" || zone === "plate" || zone === "focus");
           if (zone === "plate") return;
           m.dragging = zone === "ring";
+          m.draggingFocus = zone === "focus";
           this.dragState = {
             machineId: m.id,
             mode: zone,
             startY: pointer.y,
-            startAperture: m.aperture
+            startAperture: m.aperture,
+            startFocus: m.focus
           };
           return;
         }
@@ -859,6 +881,19 @@ window.LuthierGame = window.LuthierGame || {};
           if (b.hovered) over = true;
         }
         scaler.canvas.style.cursor = over ? "pointer" : "default";
+        return;
+      }
+
+      if (this.dragState && this.dragState.mode === "focus") {
+        const m = this.machines[this.dragState.machineId];
+        const delta = (this.dragState.startY - pointer.y) / 140;
+        const nextFocus = this.dragState.startFocus + delta;
+        if (Math.abs(nextFocus - m.focus) > 0.008) {
+          m.setFocus(nextFocus);
+          m.pulseFocus();
+          audio.playIrisTick(0.25 + m.focus * 0.65);
+        }
+        scaler.canvas.style.cursor = "ns-resize";
         return;
       }
 
@@ -892,7 +927,7 @@ window.LuthierGame = window.LuthierGame || {};
 
       if (this.hintsBtn.hovered || this.muteBtn.hovered || this.pauseBtn.hovered || this.leverHovered || machineHover === "center" || machineHover === "plate") {
         scaler.canvas.style.cursor = "pointer";
-      } else if (machineHover === "ring") {
+      } else if (machineHover === "ring" || machineHover === "focus") {
         scaler.canvas.style.cursor = "ns-resize";
       } else {
         scaler.canvas.style.cursor = "default";
@@ -903,6 +938,7 @@ window.LuthierGame = window.LuthierGame || {};
       if (!this.dragState) return;
       const m = this.machines[this.dragState.machineId];
       m.dragging = false;
+      m.draggingFocus = false;
 
       // Crisp tap on a machine rosette plucks that machine directly!
       if (this.dragState.mode === "center" && pointer.movedDist < 16) {
@@ -918,7 +954,15 @@ window.LuthierGame = window.LuthierGame || {};
       const dir = wheel.deltaY < 0 ? 1 : -1;
 
       for (const m of this.machines) {
-        if (m.hitTest(wheel.x, wheel.y)) {
+        const zone = m.hitTest(wheel.x, wheel.y);
+        if (zone === "focus") {
+          m.adjustFocus(dir * step * 1.15);
+          m.pulseFocus();
+          this._selectMachine(m.id, false);
+          this.context.audio.playIrisTick(0.25 + m.focus * 0.65);
+          return;
+        }
+        if (zone) {
           m.adjustAperture(dir * step);
           m.pulseDial(dir);
           this._selectMachine(m.id, false);

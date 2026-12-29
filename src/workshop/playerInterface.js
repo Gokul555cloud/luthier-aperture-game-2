@@ -104,6 +104,15 @@ window.LuthierGame = window.LuthierGame || {};
         };
       } else {
         for (const m of machines) {
+          if (m.draggingFocus) {
+            pill = {
+              x: m.x,
+              y: m.y - m.radius - 44,
+              text: `Focus ${Math.round(m.focus * 100)}% — ${m.focus > 0.72 ? "Sharp Harmonic!" : "Drag ▲ to sharpen"}`,
+              accent: m.focus > 0.72 ? "#72e3a4" : "#ffd27a"
+            };
+            break;
+          }
           if (m.dragging) {
             const diff = m.target !== null ? m.target - m.aperture : 0;
             const hint = m.target === null
@@ -135,6 +144,9 @@ window.LuthierGame = window.LuthierGame || {};
               } else {
                 text = `Click to preview ${m.spec.noteName} tone`;
               }
+            } else if (m.hoverZone === "focus") {
+              text = `Focus Collar (${Math.round(m.focus * 100)}%) · Drag ↑↓, Scroll, or [Z/X]`;
+              accent = m.focus > 0.72 ? "#72e3a4" : "#ffd27a";
             } else if (m.hoverZone === "plate") {
               text = `Click or press [${m.spec.keyLabel}] to Select`;
               accent = "#f6db96";
@@ -255,8 +267,8 @@ window.LuthierGame = window.LuthierGame || {};
       const groups = [
         { keys: ["1", "2", "3"], codes: ["Digit1", "Digit2", "Digit3"], label: "Select" },
         { keys: ["Tab"], codes: ["Tab"], label: "Cycle" },
-        { keys: ["Q/A", "W/S", "E/D"], codes: ["KeyQ", "KeyA", "KeyW", "KeyS", "KeyE", "KeyD"], label: "Dial" },
-        { keys: ["↑↓"], codes: ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"], label: "Active" },
+        { keys: ["Q/A", "W/S", "E/D"], codes: ["KeyQ", "KeyA", "KeyW", "KeyS", "KeyE", "KeyD"], label: "Iris" },
+        { keys: ["Z/X"], codes: ["KeyZ", "KeyX"], label: "Focus" },
         { keys: ["Shift"], codes: ["ShiftLeft", "ShiftRight"], label: "Fine" },
         { keys: ["Space"], codes: ["Space", "Enter"], label: "Pluck" },
         { keys: ["H"], codes: ["KeyH"], label: "Hints" }

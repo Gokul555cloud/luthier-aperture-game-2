@@ -541,10 +541,11 @@ window.LuthierGame = window.LuthierGame || {};
       }
       ctx.restore();
 
-      // Target Sweet Spot Arc Band
+      // Target Sweet Spot Arc Band (responds dynamically to Focus control)
       if (this.target !== null) {
-        const tMin = clamp(this.target - this.tolerance, 0, 1);
-        const tMax = clamp(this.target + this.tolerance, 0, 1);
+        const effTol = this.getEffectiveTolerance();
+        const tMin = clamp(this.target - effTol, 0, 1);
+        const tMax = clamp(this.target + effTol, 0, 1);
         const aMin = this._valueToAngle(tMin);
         const aMax = this._valueToAngle(tMax);
         const aCenter = this._valueToAngle(this.target);
@@ -638,74 +639,248 @@ window.LuthierGame = window.LuthierGame || {};
       ctx.restore();
     }
 
-    _drawIrisBlades(ctx, openR, outerR) {
-      const bladeCount = 8;
-      const rotationOffset = this.displayAperture * 0.58;
+    _drawAcousticFocusLens(ctx, openR, timeSeconds) {
+      const f = this.displayFocus; // 0 = wide diffuse, 1 = razor-sharp
+      const blurSpread = (1 - f) * 18;
+      const ringAlpha = 0.14 + f * 0.34;
+      const colorRGB = (this.aligned || this.completed) ? "114, 227, 164" : "246, 219, 150";
 
+      ctx.save();
+      // Subtle radial cavity depth cone responding to aperture openness
+      const cone = ctx.createRadialGradient(0, 0, Math.max(4, openR * 0.15), 0, 0, Math.max(20, openR + blurSpread));
+      cone.addColorStop(0, `rgba(${colorRGB}, ${(0.08 + f * 0.12).toFixed(3)})`);
+      cone.addColorStop(0.7, `rgba(${colorRGB}, ${(0.03 + (1 - f) * 0.05).toFixed(3)})`);
+      cone.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = cone;
+      ctx.beginPath();
+      ctx.arc(0, 0, this.innerMaxRadius + 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Concentric focus lens rings snapping tight as focus sharpens
+      const baseR = Math.max(12, openR * 0.62);
+      for (let k = -1; k <= 1; k++) {
+        const rr = Math.max(8, baseR + k * (4 + (1 - f) * 10));
+        ctx.strokeStyle = `rgba(${colorRGB}, ${(ringAlpha * (k === 0 ? 1 : 0.42)).toFixed(3)})`;
+        ctx.lineWidth = k === 0 ? (1.1 + f * 0.9) : (1.6 + (1 - f) * 2.2);
+        ctx.beginPath();
+        ctx.arc(0, 0, rr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Fine optical reticle crosshairs fading in as focus sharpens above 45%
+      if (f > 0.35) {
+        const crossA = (f - 0.35) / 0.65 * (0.28 + Math.sin(timeSeconds * 4 + this.id) * 0.05);
+        ctx.strokeStyle = `rgba(${colorRGB}, ${crossA.toFixed(3)})`;
+        ctx.lineWidth = 1;
+        const inner = Math.max(6, openR * 0.28);
+        const outer = Math.max(inner + 8, openR * 0.92);
+        for (let i = 0; i < 4; i++) {
+          const a = i * Math.PI * 0.5 + (1 - f) * 0.35;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+          ctx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    _drawIrisBlades(ctx, openR, outerR) {
+      const bladeCount = Config.IRIS_BLADE_COUNT || 10;
+      const clampedOpen = clamp(openR, 12, outerR - 4);
+      const openness = (clampedOpen - this.innerMinRadius) / Math.max(1, this.innerMaxRadius - this.innerMinRadius);
+      // Smoothly rotates all shutter blades together as iris opens/closes
+      const globalTwist = openness * 0.88;
+      // Tangent sweep creates authentic circular camera-iris overlapping spiral
+      const innerSpan = (Math.PI * 2) / bladeCount * 1.18;
+      const outerSpan = (Math.PI * 2) / bladeCount * 1.56;
+      const edgeAngle = 0.42 + (1 - openness) * 0.56;
+
+      // Render in two passes: subtle inter-blade contact shadow first, then machined brass leaf
       for (let i = 0; i < bladeCount; i++) {
-        const angle = (i / bladeCount) * Math.PI * 2 + rotationOffset;
-        const nextAngle = ((i + 1.38) / bladeCount) * Math.PI * 2 + rotationOffset;
-        const innerTipAngle = angle + 0.52;
+        const baseA = (i / bladeCount) * Math.PI * 2 + globalTwist;
+        const p1x = Math.cos(baseA) * outerR;
+        const p1y = Math.sin(baseA) * outerR;
+        const p2x = Math.cos(baseA + outerSpan) * outerR;
+        const p2y = Math.sin(baseA + outerSpan) * outerR;
+        const p3x = Math.cos(baseA + edgeAngle + innerSpan) * clampedOpen;
+        const p3y = Math.sin(baseA + edgeAngle + innerSpan) * clampedOpen;
+        const p4x = Math.cos(baseA + edgeAngle) * clampedOpen;
+        const p4y = Math.sin(baseA + edgeAngle) * clampedOpen;
+
+        const ctrlR = clampedOpen + (outerR - clampedOpen) * 0.44;
+        const ctrlLeadA = baseA + edgeAngle * 0.55;
+        const ctrlTrailA = baseA + edgeAngle + innerSpan + 0.32;
 
         ctx.save();
+        // Trace authentic crescent iris leaf
         ctx.beginPath();
-        // Curved articulated iris blade geometry
-        const p1x = Math.cos(angle) * outerR;
-        const p1y = Math.sin(angle) * outerR;
-        const p2x = Math.cos(nextAngle) * outerR;
-        const p2y = Math.sin(nextAngle) * outerR;
-        const p3x = Math.cos(innerTipAngle + 0.42) * openR;
-        const p3y = Math.sin(innerTipAngle + 0.42) * openR;
-        const p4x = Math.cos(innerTipAngle) * openR;
-        const p4y = Math.sin(innerTipAngle) * openR;
-
         ctx.moveTo(p1x, p1y);
-        ctx.lineTo(p2x, p2y);
-        ctx.quadraticCurveTo(
-          Math.cos(innerTipAngle + 0.78) * (openR + 24),
-          Math.sin(innerTipAngle + 0.78) * (openR + 24),
-          p3x,
-          p3y
-        );
-        ctx.lineTo(p4x, p4y);
+        ctx.arc(0, 0, outerR, baseA, baseA + outerSpan, false);
+        ctx.quadraticCurveTo(Math.cos(ctrlTrailA) * ctrlR, Math.sin(ctrlTrailA) * ctrlR, p3x, p3y);
+        // Inner edge curves tightly along circular aperture radius
+        ctx.arc(0, 0, clampedOpen, baseA + edgeAngle + innerSpan, baseA + edgeAngle, true);
+        ctx.quadraticCurveTo(Math.cos(ctrlLeadA) * ctrlR, Math.sin(ctrlLeadA) * ctrlR, p1x, p1y);
         ctx.closePath();
 
-        // Warm brushed bronze-brass blade gradient alternating slightly for depth
-        const shade = i % 2 === 0 ? 1 : 0.86;
+        // Warm alternating brushed bronze-brass finish catching overhead pendant light
+        const lightAngle = Math.cos(baseA + 0.9);
+        const shade = (i % 2 === 0 ? 1.0 : 0.90) * (0.86 + lightAngle * 0.14);
         const grad = ctx.createLinearGradient(p1x, p1y, p4x, p4y);
-        grad.addColorStop(0, `rgb(${Math.round(138 * shade)}, ${Math.round(94 * shade)}, ${Math.round(34 * shade)})`);
-        grad.addColorStop(0.55, `rgb(${Math.round(208 * shade)}, ${Math.round(158 * shade)}, ${Math.round(68 * shade)})`);
-        grad.addColorStop(1, `rgb(${Math.round(112 * shade)}, ${Math.round(74 * shade)}, ${Math.round(26 * shade)})`);
+        grad.addColorStop(0, `rgb(${Math.round(126 * shade)}, ${Math.round(86 * shade)}, ${Math.round(30 * shade)})`);
+        grad.addColorStop(0.52, `rgb(${Math.round(212 * shade)}, ${Math.round(162 * shade)}, ${Math.round(70 * shade)})`);
+        grad.addColorStop(1, `rgb(${Math.round(108 * shade)}, ${Math.round(72 * shade)}, ${Math.round(24 * shade)})`);
         ctx.fillStyle = grad;
         ctx.fill();
 
-        ctx.strokeStyle = "rgba(42, 24, 8, 0.78)";
+        // Overlapping edge drop line for stacked metal thickness
+        ctx.strokeStyle = "rgba(32, 18, 6, 0.82)";
         ctx.lineWidth = 1.6;
         ctx.stroke();
 
-        // Inner chamfer specular highlight
-        ctx.strokeStyle = this.aligned ? "rgba(182, 255, 214, 0.55)" : "rgba(255, 232, 168, 0.35)";
-        ctx.lineWidth = 1;
+        // Machined chamfer specular rim along leading edge opening the circle
+        ctx.strokeStyle = this.aligned
+          ? "rgba(182, 255, 214, 0.72)"
+          : "rgba(255, 236, 178, 0.48)";
+        ctx.lineWidth = 1.25;
         ctx.beginPath();
-        ctx.moveTo(p4x, p4y);
-        ctx.lineTo(p3x, p3y);
+        ctx.arc(0, 0, clampedOpen + 0.6, baseA + edgeAngle + innerSpan, baseA + edgeAngle, true);
         ctx.stroke();
 
-        // Articulation pivot pin near outer ring
+        // Brass pivot rivet near outer actuator ring
         const pinR = outerR - 11;
-        const pinX = Math.cos(angle + 0.14) * pinR;
-        const pinY = Math.sin(angle + 0.14) * pinR;
-        ctx.fillStyle = "#4d310d";
+        const pinX = Math.cos(baseA + 0.16) * pinR;
+        const pinY = Math.sin(baseA + 0.16) * pinR;
+        ctx.fillStyle = "#3f2709";
         ctx.beginPath();
-        ctx.arc(pinX, pinY, 3.2, 0, Math.PI * 2);
+        ctx.arc(pinX, pinY, 3.0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = "#f2d68d";
+        ctx.fillStyle = "#f4d892";
         ctx.beginPath();
-        ctx.arc(pinX - 0.6, pinY - 0.6, 1.5, 0, Math.PI * 2);
+        ctx.arc(pinX - 0.6, pinY - 0.6, 1.4, 0, Math.PI * 2);
         ctx.fill();
-
         ctx.restore();
       }
+    }
+
+    _drawActuatorBarrel(ctx, r) {
+      const slotCount = Config.IRIS_BLADE_COUNT || 10;
+      const twist = this.displayAperture * 0.88;
+      ctx.save();
+      ctx.strokeStyle = "rgba(44, 28, 10, 0.78)";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Rotating fine brass gear notches along outer inner-ring barrel
+      ctx.strokeStyle = this.aligned ? "rgba(170, 255, 206, 0.65)" : "rgba(246, 219, 150, 0.46)";
+      ctx.lineWidth = 1.8;
+      for (let i = 0; i < slotCount; i++) {
+        const a = (i / slotCount) * Math.PI * 2 + twist;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (r - 2.5), Math.sin(a) * (r - 2.5));
+        ctx.lineTo(Math.cos(a) * (r + 2.5), Math.sin(a) * (r + 2.5));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    _drawFocusDial(ctx, fx, fy, timeSeconds) {
+      const r = 17;
+      const f = this.displayFocus;
+      const isHover = this.hoverZone === "focus";
+      const isActive = this.draggingFocus || this.focusPulse > 0.08 || this.activeFocusKeyDir !== 0;
+
+      ctx.save();
+      ctx.translate(fx, fy);
+
+      // Subtle dark recessed bezel seat
+      ctx.fillStyle = "rgba(14, 7, 3, 0.68)";
+      ctx.beginPath();
+      ctx.arc(0, 1.5, r + 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Micro focus arc track around the brass thumbwheel
+      const a0 = Math.PI * 0.78;
+      const sweep = Math.PI * 1.44;
+      ctx.strokeStyle = "rgba(46, 28, 12, 0.85)";
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 4, a0, a0 + sweep);
+      ctx.stroke();
+
+      ctx.strokeStyle = f > 0.72 ? "#72e3a4" : "#ffd27a";
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 4, a0, a0 + sweep * f);
+      ctx.stroke();
+
+      // Rotating knurled brass focus thumbwheel
+      ctx.save();
+      ctx.rotate(f * Math.PI * 1.85);
+      const knobGrad = ctx.createRadialGradient(-4, -4, 1, 0, 0, r);
+      knobGrad.addColorStop(0, isHover || isActive ? "#fff2c2" : "#e8c474");
+      knobGrad.addColorStop(0.65, "#9c6d24");
+      knobGrad.addColorStop(1, "#4d310d");
+      ctx.fillStyle = knobGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isHover || isActive ? "#fff6d6" : "#3a2408";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Knurl teeth around rim
+      ctx.strokeStyle = "rgba(58, 34, 10, 0.72)";
+      ctx.lineWidth = 1.3;
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (r - 4), Math.sin(a) * (r - 4));
+        ctx.lineTo(Math.cos(a) * (r - 0.8), Math.sin(a) * (r - 0.8));
+        ctx.stroke();
+      }
+
+      // Indicator dot on top of thumbwheel
+      ctx.fillStyle = f > 0.72 ? "#e6fff0" : "#fff5d2";
+      ctx.beginPath();
+      ctx.arc(0, -r + 6.5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Micro "F" engraving inside thumbwheel center
+      ctx.fillStyle = "#2b1708";
+      ctx.font = '700 9.5px Consolas, "Courier New", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("F", 0, 0.5);
+
+      // Hover dashed ring cue
+      if (isHover && !this.draggingFocus) {
+        ctx.strokeStyle = "rgba(255, 232, 166, 0.75)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 9, timeSeconds * 0.9, timeSeconds * 0.9 + Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Live Focus % pill beside knob when adjusting
+      if (isActive) {
+        ctx.fillStyle = "rgba(22, 12, 6, 0.94)";
+        ctx.strokeStyle = f > 0.72 ? "#72e3a4" : "#f6db96";
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.roundRect(-24, r + 9, 48, 17, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = f > 0.72 ? "#b5ffd4" : "#fff1cf";
+        ctx.font = '700 9.5px Consolas, "Courier New", monospace';
+        ctx.fillText(`F:${Math.round(f * 100)}%`, 0, r + 18);
+      }
+
+      ctx.restore();
     }
 
     _drawFretStrings(ctx, timeSeconds) {
