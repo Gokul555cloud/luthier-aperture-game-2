@@ -28,10 +28,10 @@ window.LuthierGame = window.LuthierGame || {};
       this.stageBanner = { text: "", timer: 0 };
       this.streakSinceRestore = 0;
 
-      // Overhead HUD buttons
-      this.hintsBtn = { x: 1126, y: 58, r: 20, hovered: false };
-      this.muteBtn = { x: 1174, y: 58, r: 20, hovered: false };
-      this.pauseBtn = { x: 1222, y: 58, r: 20, hovered: false };
+      // Overhead HUD buttons (id field used by Collision.resolvePointerTarget)
+      this.hintsBtn = { id: "hints", x: 1126, y: 58, r: 20, hovered: false };
+      this.muteBtn = { id: "mute", x: 1174, y: 58, r: 20, hovered: false };
+      this.pauseBtn = { id: "pause", x: 1222, y: 58, r: 20, hovered: false };
 
       // Pause overlay buttons
       this.pauseMenuBtns = [
@@ -208,17 +208,27 @@ window.LuthierGame = window.LuthierGame || {};
         ? [this.machines[specificMachineId]]
         : this.machines.filter((m) => m.target !== null && !m.completed);
 
-      // Phase 06: Capture requires BOTH focus clarity AND moving silhouette alignment!
-      const alignedNow = targetsToCheck.filter((m) => m.isCaptureReady());
+      // Phase 10: Validate every capture strictly through Collision.validateCaptureAttempt!
+      const validations = targetsToCheck.map((m) => ({
+        machine: m,
+        result: LG.Collision.validateCaptureAttempt(m)
+      }));
+      const alignedNow = validations.filter((v) => v.result.valid).map((v) => v.machine);
       const order = store.get().activeOrder;
       if (!order) return;
 
-      // Helpful non-punishing feedback when iris is sharp but silhouette hasn't entered reticle yet
+      // Helpful non-punishing feedback when occluded by iris blades or sharp-but-misaligned
       if (alignedNow.length === 0) {
-        const waitingAlign = targetsToCheck.some((m) => m.aligned && !m.silhouette.captureReady);
+        const occludedHit = validations.find((v) => v.result.code === "OCCLUDED");
+        if (occludedHit) {
+          this._applyPressureSpike(Config.PRESSURE_PREMATURE_SPIKE, false);
+          playerUI.notify(occludedHit.result.reason, "dial", 2.0);
+          return;
+        }
+        const waitingAlign = validations.find((v) => v.result.code === "MISALIGNED");
         if (waitingAlign) {
           this._applyPressureSpike(Config.PRESSURE_PREMATURE_SPIKE, false);
-          playerUI.notify("Sharp! Wait for the silhouette to cross the center reticle", "dial", 1.8);
+          playerUI.notify(waitingAlign.result.reason, "dial", 1.8);
           return;
         }
       }
@@ -623,6 +633,15 @@ window.LuthierGame = window.LuthierGame || {};
       if (state.phase === Config.PHASES.PAUSED) {
         this._drawPauseOverlay(ctx);
       }
+
+      // 9. F3 Collision & Containment Hitbox Debug Overlay
+      if (state.showDebugHud) {
+        LG.Collision.renderDebug(ctx, {
+          buttons: [this.hintsBtn, this.muteBtn, this.pauseBtn],
+          lever: Config.PLUCK_LEVER,
+          machines: this.machines
+        });
+      }
     }
 
     _drawTopHud(ctx, state) {
@@ -1021,51 +1040,50 @@ window.LuthierGame = window.LuthierGame || {};
         return;
       }
 
-      // Corner controls
-      if (Math.hypot(pointer.x - this.hintsBtn.x, pointer.y - this.hintsBtn.y) <= this.hintsBtn.r) {
-        audio.playLeverClick();
-        playerUI.toggleHints();
-        return;
-      }
-      if (Math.hypot(pointer.x - this.muteBtn.x, pointer.y - this.muteBtn.y) <= this.muteBtn.r) {
-        const muted = store.toggleMute();
-        audio.setMuted(muted);
-        playerUI.notify(muted ? "Audio muted [M]" : "Audio enabled [M]", "select", 1.6);
-        return;
-      }
-      if (Math.hypot(pointer.x - this.pauseBtn.x, pointer.y - this.pauseBtn.y) <= this.pauseBtn.r) {
-        this._togglePause();
+      // Single-source-of-truth z-order collision resolution
+      const hit = LG.Collision.resolvePointerTarget(pointer.x, pointer.y, {
+        buttons: [this.hintsBtn, this.muteBtn, this.pauseBtn],
+        lever: Config.PLUCK_LEVER,
+        machines: this.machines
+      });
+
+      if (hit.kind === "button") {
+        if (hit.id === "hints") {
+          audio.playLeverClick();
+          playerUI.toggleHints();
+        } else if (hit.id === "mute") {
+          const muted = store.toggleMute();
+          audio.setMuted(muted);
+          playerUI.notify(muted ? "Audio muted [M]" : "Audio enabled [M]", "select", 1.6);
+        } else if (hit.id === "pause") {
+          this._togglePause();
+        }
         return;
       }
 
-      // Master Resonate / Pluck Lever
-      if (this._pointInLever(pointer.x, pointer.y)) {
+      if (hit.kind === "lever") {
         this._triggerPluck(null);
         return;
       }
 
-      // Soundboard-Fret Aperture Machines
-      for (const m of this.machines) {
-        const fretIdx = m.hitTestFret(pointer.x, pointer.y);
-        if (fretIdx !== -1) {
-          this._applyFret(m.id, fretIdx);
+      if (hit.kind === "machine") {
+        const m = this.machines[hit.machineId];
+        if (!m) return;
+        if (hit.zone === "fret") {
+          this._applyFret(m.id, hit.fretIndex);
           return;
         }
-        const zone = m.hitTest(pointer.x, pointer.y);
-        if (zone) {
-          this._selectMachine(m.id, zone === "ring" || zone === "plate" || zone === "focus");
-          if (zone === "plate") return;
-          m.dragging = zone === "ring";
-          m.draggingFocus = zone === "focus";
-          this.dragState = {
-            machineId: m.id,
-            mode: zone,
-            startY: pointer.y,
-            startAperture: m.aperture,
-            startFocus: m.focus
-          };
-          return;
-        }
+        this._selectMachine(m.id, hit.zone === "ring" || hit.zone === "plate" || hit.zone === "focus");
+        if (hit.zone === "plate") return;
+        m.dragging = hit.zone === "ring";
+        m.draggingFocus = hit.zone === "focus";
+        this.dragState = {
+          machineId: m.id,
+          mode: hit.zone,
+          startY: pointer.y,
+          startAperture: m.aperture,
+          startFocus: m.focus
+        };
       }
     }
 
@@ -1110,28 +1128,26 @@ window.LuthierGame = window.LuthierGame || {};
         return;
       }
 
-      this.hintsBtn.hovered = Math.hypot(pointer.x - this.hintsBtn.x, pointer.y - this.hintsBtn.y) <= this.hintsBtn.r;
-      this.muteBtn.hovered = Math.hypot(pointer.x - this.muteBtn.x, pointer.y - this.muteBtn.y) <= this.muteBtn.r;
-      this.pauseBtn.hovered = Math.hypot(pointer.x - this.pauseBtn.x, pointer.y - this.pauseBtn.y) <= this.pauseBtn.r;
-      this.leverHovered = this._pointInLever(pointer.x, pointer.y);
+      // Single-source-of-truth hover reset & resolution
+      const hit = LG.Collision.resolvePointerTarget(pointer.x, pointer.y, {
+        buttons: [this.hintsBtn, this.muteBtn, this.pauseBtn],
+        lever: Config.PLUCK_LEVER,
+        machines: this.machines
+      });
 
-      let machineHover = null;
+      this.hintsBtn.hovered = hit.kind === "button" && hit.id === "hints";
+      this.muteBtn.hovered = hit.kind === "button" && hit.id === "mute";
+      this.pauseBtn.hovered = hit.kind === "button" && hit.id === "pause";
+      this.leverHovered = hit.kind === "lever";
+
       for (const m of this.machines) {
-        const fretHover = m.hitTestFret(pointer.x, pointer.y);
-        m.hoveredFret = fretHover;
-        const z = m.hitTest(pointer.x, pointer.y);
-        m.hovered = Boolean(z);
-        m.hoverZone = z;
-        if (z) machineHover = z;
+        const isHit = hit.kind === "machine" && hit.machineId === m.id;
+        m.hovered = isHit;
+        m.hoverZone = isHit ? hit.zone : null;
+        m.hoveredFret = isHit && hit.zone === "fret" ? hit.fretIndex : -1;
       }
 
-      if (this.hintsBtn.hovered || this.muteBtn.hovered || this.pauseBtn.hovered || this.leverHovered || machineHover === "center" || machineHover === "plate" || machineHover === "fret") {
-        scaler.canvas.style.cursor = "pointer";
-      } else if (machineHover === "ring" || machineHover === "focus") {
-        scaler.canvas.style.cursor = "ns-resize";
-      } else {
-        scaler.canvas.style.cursor = "default";
-      }
+      scaler.canvas.style.cursor = hit.cursor;
     }
 
     onPointerUp(pointer) {
@@ -1153,22 +1169,29 @@ window.LuthierGame = window.LuthierGame || {};
       const step = fineMod ? Config.WHEEL_FINE_STEP : Config.WHEEL_DIAL_STEP;
       const dir = wheel.deltaY < 0 ? 1 : -1;
 
-      for (const m of this.machines) {
-        const zone = m.hitTest(wheel.x, wheel.y);
-        if (zone === "focus") {
+      const hit = LG.Collision.resolvePointerTarget(wheel.x, wheel.y, {
+        buttons: [this.hintsBtn, this.muteBtn, this.pauseBtn],
+        lever: Config.PLUCK_LEVER,
+        machines: this.machines
+      });
+      if (hit.kind === "machine") {
+        const m = this.machines[hit.machineId];
+        if (hit.zone === "focus") {
           m.adjustFocus(dir * step * 1.15);
           m.pulseFocus();
           this._selectMachine(m.id, false);
           this.context.audio.playIrisTick(0.25 + m.focus * 0.65);
           return;
         }
-        if (zone) {
-          m.adjustAperture(dir * step);
-          m.pulseDial(dir);
-          this._selectMachine(m.id, false);
-          this.context.audio.playIrisTick(m.aperture);
+        if (hit.zone === "fret") {
+          this._applyFret(m.id, m.fret + dir);
           return;
         }
+        m.adjustAperture(dir * step);
+        m.pulseDial(dir);
+        this._selectMachine(m.id, false);
+        this.context.audio.playIrisTick(m.aperture);
+        return;
       }
       // Fallback: adjust currently selected machine
       const sel = this.machines[this.context.store.get().selectedMachineId];

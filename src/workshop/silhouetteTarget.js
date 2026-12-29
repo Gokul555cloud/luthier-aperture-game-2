@@ -104,7 +104,7 @@ window.LuthierGame = window.LuthierGame || {};
       return Config.CAPTURE_BASE_RADIUS * (0.88 + focus * 0.30);
     }
 
-    update(dt, { clarity = 0, focus = 0.68, apertureAligned = false, freeze = false } = {}) {
+    update(dt, { clarity = 0, focus = 0.68, openRadius = 60, apertureAligned = false, freeze = false } = {}) {
       if (!this.active) return;
 
       if (this.captureAnim > 0) {
@@ -144,15 +144,18 @@ window.LuthierGame = window.LuthierGame || {};
         if (this.trail[i].life <= 0) this.trail.splice(i, 1);
       }
 
-      // Evaluate spatial alignment against center capture reticle
-      const capR = this.getCaptureRadius(focus);
-      const dist = Math.hypot(this.x, this.y);
-      this.spatialAlign = clamp(1 - dist / (capR * 1.38), 0, 1);
+      // Evaluate spatial alignment & optical iris containment via CollisionSystem
+      const cont = LG.Collision
+        ? LG.Collision.evaluateSilhouetteContainment(this, openRadius, focus)
+        : { spatialAlign: 1, insideAperture: true, occluded: false };
+      this.spatialAlign = cont.spatialAlign;
+      this.occluded = cont.occluded;
 
-      // Ready to capture when BOTH focus clarity AND spatial alignment hit accuracy threshold!
+      // Ready to capture ONLY when sharp, aligned inside reticle, AND not occluded by iris blades!
       const sharpEnough = apertureAligned || clarity >= Config.CAPTURE_MIN_CLARITY;
       const alignedEnough = this.spatialAlign >= Config.CAPTURE_MIN_ALIGNMENT;
-      this.captureReady = sharpEnough && alignedEnough;
+      const clearOfBlades = cont.insideAperture || apertureAligned;
+      this.captureReady = sharpEnough && alignedEnough && clearOfBlades;
 
       const lockGoal = this.captureReady ? 1 : 0;
       this.lockPulse += (lockGoal - this.lockPulse) * (1 - Math.exp(-12 * dt));

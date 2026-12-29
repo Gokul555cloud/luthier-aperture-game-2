@@ -77,6 +77,7 @@ window.LuthierGame.Config = {
   CAPTURE_BASE_RADIUS: 28,
   CAPTURE_MIN_CLARITY: 0.62,
   CAPTURE_MIN_ALIGNMENT: 0.45,
+  SILHOUETTE_BOUND_RADIUS: 16,
   TARGET_BASE_SPEED: 0.78,
   TARGET_MAX_SPEED: 1.55,
   LIGHT_CAPTURE_BOOST: 0.14, // fraction of order light restored on partial capture

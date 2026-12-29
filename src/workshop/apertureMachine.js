@@ -180,8 +180,15 @@ window.LuthierGame = window.LuthierGame || {};
       this.aligned = dist <= this.getEffectiveTolerance();
     }
 
+    getOpenRadius() {
+      const baseOpenR = this.innerMinRadius + (this.innerMaxRadius - this.innerMinRadius) * this.displayAperture;
+      const snapDip = this.shutterSnap > 0 ? Math.sin(this.shutterSnap * Math.PI) * 0.44 : 0;
+      return Math.max(this.innerMinRadius * 0.85, baseOpenR * (1 - snapDip));
+    }
+
     isCaptureReady() {
-      return Boolean(this.target !== null && !this.completed && this.silhouette.captureReady);
+      if (this.target === null || this.completed || this.shutterSnap > 0.25) return false;
+      return Boolean(this.silhouette.captureReady);
     }
 
     getAccuracy() {
@@ -397,11 +404,13 @@ window.LuthierGame = window.LuthierGame || {};
         s.glow = Math.max(this.aligned ? 0.52 : 0, s.glow - dt * 1.4);
       }
 
-      // Update moving silhouette target inside aperture viewing area
+      // Update moving silhouette target with exact optical containment check against open iris
       const clarity = this.getClarity();
+      const openRadius = this.getOpenRadius();
       this.silhouette.update(dt, {
         clarity,
         focus: this.displayFocus,
+        openRadius,
         apertureAligned: this.aligned,
         freeze: !canDrift
       });
