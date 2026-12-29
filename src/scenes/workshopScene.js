@@ -26,6 +26,8 @@ window.LuthierGame = window.LuthierGame || {};
       this.leverPressed = 0;
       this.leverHovered = false;
       this.stageBanner = { text: "", timer: 0 };
+      this.achievementBanner = { title: "", reward: 0, timer: 0 };
+      this.unlockedAchievements = new Set();
       this.streakSinceRestore = 0;
 
       // Overhead HUD buttons (id field used by Collision.resolvePointerTarget)
@@ -62,6 +64,10 @@ window.LuthierGame = window.LuthierGame || {};
       this.leverPressed = 0;
       this.nextOrderDelay = 0;
       this.pendingLevelComplete = false;
+      this.achievementBanner = { title: "", reward: 0, timer: 0 };
+      if (!keepScore) {
+        this.unlockedAchievements.clear();
+      }
       this.streakSinceRestore = 0;
       const s = store.get();
       this.stageBanner = { text: `Stage ${s.stage} · ${s.stageName}`, timer: 2.2 };
@@ -434,6 +440,17 @@ window.LuthierGame = window.LuthierGame || {};
             1.9
           );
         }
+
+        // Achievement checks: Perfect Focus, Consecutive Captures & Pressure Management
+        if (isPerfectAny && alignedNow.some((m) => m.focus >= 0.75)) {
+          this._unlockAchievement("razor_focus", "RAZOR FOCUS", 350);
+        }
+        if (store.get().combo >= 5) {
+          this._unlockAchievement("virtuoso_streak", "VIRTUOSO STREAK (5×)", 500);
+        }
+        if (orderDone && store.get().stage >= 2 && this.pressureGauge.getZone() === "SAFE") {
+          this._unlockAchievement("pressure_master", "PRESSURE MASTER", 600);
+        }
       } else {
         // Off-tune pluck feedback + significant pressure spike!
         const missTargets = targetsToCheck.length > 0 ? targetsToCheck : [this.machines[store.get().selectedMachineId]];
@@ -494,6 +511,16 @@ window.LuthierGame = window.LuthierGame || {};
       return res;
     }
 
+    _unlockAchievement(id, title, bonus) {
+      if (this.unlockedAchievements.has(id)) return;
+      this.unlockedAchievements.add(id);
+      const { store, audio, particles } = this.context;
+      store.recordScore(bonus, { comboDelta: 0 });
+      this.achievementBanner = { title, reward: bonus, timer: 2.8 };
+      audio.playChordBloom([440, 554.37, 659.25], 3);
+      particles.spawnRosinBurst(640, 128, "#ffe78a", 24, 210);
+    }
+
     _handleOrderExpired() {
       const { store, audio, particles, engine } = this.context;
       this.streakSinceRestore = 0;
@@ -536,6 +563,7 @@ window.LuthierGame = window.LuthierGame || {};
       if (this.repositionTimer > 0) this.repositionTimer = Math.max(0, this.repositionTimer - dt);
       if (this.leverPressed > 0) this.leverPressed = Math.max(0, this.leverPressed - dt * 5.2);
       if (this.stageBanner.timer > 0) this.stageBanner.timer = Math.max(0, this.stageBanner.timer - dt);
+      if (this.achievementBanner.timer > 0) this.achievementBanner.timer = Math.max(0, this.achievementBanner.timer - dt);
 
       // Smoothly glide Luthier station marker to active bench node
       const activeM = this.machines[store.get().selectedMachineId];
@@ -778,6 +806,29 @@ window.LuthierGame = window.LuthierGame || {};
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(this.stageBanner.text, 640, 288);
+        ctx.restore();
+      }
+
+      // 7b. Achievement notification banner
+      if (this.achievementBanner.timer > 0) {
+        const a = Math.min(1, this.achievementBanner.timer < 0.5 ? this.achievementBanner.timer / 0.5 : 1);
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.fillStyle = "rgba(32, 22, 10, 0.92)";
+        ctx.strokeStyle = "#8ef0b8";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.roundRect(960, 114, 296, 46, 12);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#8ef0b8";
+        ctx.font = '700 10px Consolas, "Courier New", monospace';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`★ ACHIEVEMENT UNLOCKED`, 976, 128);
+        ctx.fillStyle = "#fff4d2";
+        ctx.font = '700 13px "Palatino Linotype", Georgia, serif';
+        ctx.fillText(`${this.achievementBanner.title}  +${this.achievementBanner.reward}`, 976, 146);
         ctx.restore();
       }
 
