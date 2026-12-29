@@ -41,6 +41,7 @@ window.LuthierGame = window.LuthierGame || {};
     }
 
     spawnRosinBurst(x, y, color = "#ffcf78", count = 18, speed = 170) {
+      if (this.sparks.length > 90) this.sparks.splice(0, this.sparks.length - 90);
       for (let i = 0; i < count; i++) {
         const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
         const mag = speed * (0.35 + Math.random() * 0.85);
@@ -58,6 +59,7 @@ window.LuthierGame = window.LuthierGame || {};
     }
 
     spawnWaveRing(x, y, startR, endR, color = "#ffcf78", lineWidth = 4, duration = 0.68) {
+      if (this.rings.length > 24) this.rings.shift();
       this.rings.push({
         x,
         y,
@@ -84,6 +86,7 @@ window.LuthierGame = window.LuthierGame || {};
     }
 
     spawnFloatingText(x, y, text, color = "#ffe39e", size = 24) {
+      if (this.texts.length > 14) this.texts.shift();
       this.texts.push({
         x,
         y,

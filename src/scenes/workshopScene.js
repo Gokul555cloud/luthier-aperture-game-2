@@ -1280,6 +1280,10 @@ window.LuthierGame = window.LuthierGame || {};
         store.toggleDebugHud();
         return;
       }
+      if (code === "KeyR") {
+        sceneManager.switchTo("workshop");
+        return;
+      }
 
       if (store.get().phase !== Config.PHASES.PLAYING) return;
 
