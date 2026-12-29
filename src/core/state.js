@@ -55,6 +55,8 @@ window.LuthierGame = window.LuthierGame || {};
       orderDuration: Config.BASE_ORDER_TIME,
       lightLevel: 1.0,
       lightState: "BRIGHT",
+      pressure: 0.12,
+      pressureZone: "SAFE",
       selectedMachineId: 1,
 
       // Machine summaries mirrored for HUD / external inspection
@@ -162,6 +164,8 @@ window.LuthierGame = window.LuthierGame || {};
         s.orderDuration = Config.BASE_ORDER_TIME;
         s.lightLevel = 1.0;
         s.lightState = "BRIGHT";
+        s.pressure = 0.12;
+        s.pressureZone = "SAFE";
         s.lastEndReason = null;
         s.selectedMachineId = 1;
         s.machines.forEach((m, idx) => {
@@ -198,6 +202,11 @@ window.LuthierGame = window.LuthierGame || {};
       const lv = Math.max(0, Math.min(1, lightLevel));
       this._state.lightLevel = lv;
       this._state.lightState = lv > 0.62 ? "BRIGHT" : (lv > 0.38 ? "FADING" : (lv > 0.18 ? "DUSK" : "DIM"));
+    }
+
+    updatePressure(value, zone) {
+      this._state.pressure = Math.max(0, Math.min(1, value));
+      this._state.pressureZone = zone;
     }
 
     syncMachine(id, patch) {

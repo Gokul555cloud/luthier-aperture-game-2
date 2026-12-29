@@ -82,6 +82,13 @@ window.LuthierGame.Config = {
   LIGHT_CAPTURE_BOOST: 0.14, // fraction of order light restored on partial capture
   LIGHT_MAX_DARKNESS: 0.62, // peak ambient dusk veil alpha when light runs out
   LIGHT_LOW_THRESHOLD: 0.28, // flicker + urgent crimson warning threshold
+  PRESSURE_WARN_ZONE: 0.52,
+  PRESSURE_CRITICAL_ZONE: 0.78,
+  PRESSURE_MISS_SPIKE: 0.22,
+  PRESSURE_PREMATURE_SPIKE: 0.06,
+  PRESSURE_EXPIRE_SPIKE: 0.30,
+  PRESSURE_CAPTURE_VENT: 0.14,
+  PRESSURE_PASSIVE_VENT: 0.014, // gentle natural cooling per second
   PLUCK_COOLDOWN: 0.22,
   SHOW_HINTS_DEFAULT: true,
 

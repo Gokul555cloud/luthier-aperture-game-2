@@ -13,7 +13,10 @@ window.LuthierGame = window.LuthierGame || {};
       this.machines = Config.MACHINES.map((spec) => new ApertureMachine(spec, context.textures));
 
       // Active pointer drag target
-      this.dragState = null; // { machineId, mode: "ring"|"center", startAperture, startY, startAngle }
+      this.dragState = null; // { machineId, mode: "ring"|"center"|"focus", startAperture, startY, startFocus }
+
+      // Phase 08: Central Brass Acoustic Pressure Gauge mounted atop manifold bridge
+      this.pressureGauge = new LG.PressureGauge(640, 176, 52);
 
       // Gameplay timing
       this.orderTimer = 0;
@@ -43,6 +46,7 @@ window.LuthierGame = window.LuthierGame || {};
       store.resetRun();
       particles.resetEffects();
       playerUI.reset();
+      this.pressureGauge.reset();
 
       this.time = 0;
       this.dragState = null;
@@ -190,8 +194,8 @@ window.LuthierGame = window.LuthierGame || {};
       if (alignedNow.length === 0) {
         const waitingAlign = targetsToCheck.some((m) => m.aligned && !m.silhouette.captureReady);
         if (waitingAlign) {
-          audio.playIrisTick(0.45);
-          playerUI.notify("Sharp! Wait for the moving silhouette to cross the center reticle", "dial", 1.8);
+          this._applyPressureSpike(Config.PRESSURE_PREMATURE_SPIKE, false);
+          playerUI.notify("Sharp! Wait for the silhouette to cross the center reticle", "dial", 1.8);
           return;
         }
       }
@@ -279,7 +283,11 @@ window.LuthierGame = window.LuthierGame || {};
         const lightBonus = Math.round(lightFrac * (orderDone ? 240 : 95) * alignedNow.length);
         const totalAward = (strikePoints + lightBonus) * mult;
 
-        // Partial capture briefly restores workshop light so skillful snaps push back dusk
+        // Partial capture briefly restores workshop light & vents pressure!
+        const ventAmount = Config.PRESSURE_CAPTURE_VENT * alignedNow.length + (orderDone ? 0.14 : 0);
+        this.pressureGauge.releasePressure(ventAmount);
+        store.updatePressure(this.pressureGauge.pressure, this.pressureGauge.getZone());
+
         this.context.lighting.triggerSurge(orderDone ? 0.95 : 0.65);
         if (!orderDone) {
           this.orderTimer = Math.min(
@@ -324,7 +332,7 @@ window.LuthierGame = window.LuthierGame || {};
           );
         }
       } else {
-        // Off-tune pluck feedback
+        // Off-tune pluck feedback + significant pressure spike!
         const missTargets = targetsToCheck.length > 0 ? targetsToCheck : [this.machines[store.get().selectedMachineId]];
         missTargets.forEach((m) => {
           m.pluck(0.75, false, true);
@@ -332,12 +340,53 @@ window.LuthierGame = window.LuthierGame || {};
         });
         audio.playMissThud();
         store.breakCombo();
-        engine.addShake(4.2);
+        engine.addShake(4.8);
         const fx = specificMachineId !== null ? this.machines[specificMachineId].x : 640;
         const fy = specificMachineId !== null ? this.machines[specificMachineId].y - 68 : 265;
-        particles.spawnFloatingText(fx, fy, "OFF TUNE", "#ff8773", 22);
-        playerUI.notify("Off tune — match the amber arc on the brass dial before plucking!", "warn", 2.2);
+        particles.spawnFloatingText(fx, fy, "OFF TUNE +PRESSURE", "#ff8773", 20);
+        const pRes = this._applyPressureSpike(Config.PRESSURE_MISS_SPIKE, true);
+        if (!pRes.overpressure) {
+          playerUI.notify(
+            pRes.zone === "CRITICAL"
+              ? "CRITICAL PRESSURE! Focus & capture accurately to vent steam!"
+              : "Incorrect capture — pressure spiked! Match silhouette before snapping",
+            "warn",
+            2.4
+          );
+        }
       }
+    }
+
+    _applyPressureSpike(amount, loud = true) {
+      const { store, audio, particles, engine, playerUI } = this.context;
+      const res = this.pressureGauge.addPressure(amount);
+      store.updatePressure(this.pressureGauge.pressure, res.zone);
+
+      const isWarn = res.zone === "CRITICAL" || res.enteredCritical;
+      audio.playPressureHiss(amount >= 0.18 ? 0.95 : 0.45, isWarn);
+
+      if (res.enteredCritical && !res.overpressure) {
+        engine.addShake(5.5);
+        particles.spawnFloatingText(640, 232, "REDLINE WARNING!", "#ff6652", 26);
+        if (loud) {
+          playerUI.notify("PRESSURE CRITICAL! Capture sharply to vent!", "warn", 2.4);
+        }
+      }
+
+      if (res.overpressure) {
+        engine.addShake(11);
+        audio.playMissThud();
+        particles.spawnFloatingText(640, 240, "OVERPRESSURE BLOWOUT!", "#ff5442", 30);
+        particles.spawnRosinBurst(640, 176, "#ffb899", 26, 220);
+        playerUI.notify("OVERPRESSURE! Valve blew — tuning pin lost!", "warn", 2.6);
+        const gameOver = store.losePin("overpressure");
+        this.pressureGauge.setPostBlowout();
+        store.updatePressure(this.pressureGauge.pressure, this.pressureGauge.getZone());
+        if (gameOver) {
+          this.context.sceneManager.switchTo("summary");
+        }
+      }
+      return res;
     }
 
     _handleOrderExpired() {
@@ -358,6 +407,7 @@ window.LuthierGame = window.LuthierGame || {};
       if (gameOver) {
         this.context.sceneManager.switchTo("summary");
       } else {
+        this._applyPressureSpike(Config.PRESSURE_EXPIRE_SPIKE, false);
         this.nextOrderDelay = 0.95;
       }
     }
@@ -373,6 +423,9 @@ window.LuthierGame = window.LuthierGame || {};
       if (phase === Config.PHASES.PAUSED) {
         return;
       }
+
+      this.pressureGauge.update(dt, this.nextOrderDelay <= 0);
+      store.updatePressure(this.pressureGauge.pressure, this.pressureGauge.getZone());
 
       if (this.pluckCooldown > 0) this.pluckCooldown = Math.max(0, this.pluckCooldown - dt);
       if (this.leverPressed > 0) this.leverPressed = Math.max(0, this.leverPressed - dt * 5.2);
@@ -497,6 +550,9 @@ window.LuthierGame = window.LuthierGame || {};
       // 3. Sympathetic resonance arcs behind machines
       particles.renderBehind(ctx);
 
+      // 3b. Central Brass Pressure Gauge (mounted atop acoustic manifold bridge)
+      this.pressureGauge.render(ctx, this.time);
+
       // 4. The 3 Soundboard-Fret Aperture Machines (REST dimmed + subtle cavity dusk fade)
       for (const m of this.machines) {
         m.render(ctx, this.time, { showRestDim: true, lightLevel: lightLv });
@@ -528,14 +584,14 @@ window.LuthierGame = window.LuthierGame || {};
         ctx.strokeStyle = "#f0cb78";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.roundRect(450, 146, 380, 42, 21);
+        ctx.roundRect(450, 266, 380, 42, 21);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = "#fff1c7";
         ctx.font = '700 18px "Palatino Linotype", Georgia, serif';
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(this.stageBanner.text, 640, 168);
+        ctx.fillText(this.stageBanner.text, 640, 288);
         ctx.restore();
       }
 

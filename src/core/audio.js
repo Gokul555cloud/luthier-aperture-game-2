@@ -228,6 +228,54 @@ window.LuthierGame = window.LuthierGame || {};
       osc.start(t);
       osc.stop(t + 0.06);
     }
+
+    // Filtered noise steam hiss for pressure spikes, relief vents & redline warning
+    playPressureHiss(intensity = 0.5, isWarning = false) {
+      if (!this._ready()) return;
+      const t = this.ctx.currentTime;
+      const duration = isWarning ? 0.36 : 0.22;
+      const len = Math.floor(this.ctx.sampleRate * duration);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      }
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(isWarning ? 2400 : 1650, t);
+      filter.frequency.exponentialRampToValueAtTime(isWarning ? 3400 : 900, t + duration);
+      filter.Q.value = isWarning ? 2.6 : 1.4;
+
+      const gain = this.ctx.createGain();
+      const peak = Math.min(0.28, 0.08 + intensity * 0.18);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(peak, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.master);
+      src.start(t);
+
+      // Subtle brass warning ping when entering/spiking inside CRITICAL redline zone
+      if (isWarning) {
+        const ping = this.ctx.createOscillator();
+        const pg = this.ctx.createGain();
+        ping.type = "triangle";
+        ping.frequency.setValueAtTime(698.46, t);
+        ping.frequency.exponentialRampToValueAtTime(523.25, t + 0.18);
+        pg.gain.setValueAtTime(0.11, t);
+        pg.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+        ping.connect(pg);
+        pg.connect(this.master);
+        ping.start(t);
+        ping.stop(t + 0.24);
+      }
+    }
   }
 
   LG.AcousticAudio = AcousticAudio;
