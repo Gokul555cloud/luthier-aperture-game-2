@@ -690,6 +690,17 @@ window.LuthierGame = window.LuthierGame || {};
         this.orderTimer -= dt;
         const lv = this.orderDuration > 0 ? Math.max(0, Math.min(1, this.orderTimer / this.orderDuration)) : 0;
         store.updateOrderTimer(this.orderTimer, lv);
+
+        // Delayed capture pressure creep as light fades below 55%
+        if (lv < 0.55) {
+          const creepRate = (0.55 - lv) * (store.get().stage === 1 ? 0.025 : 0.055);
+          const creepRes = this.pressureGauge.addPressure(creepRate * dt);
+          store.updatePressure(this.pressureGauge.pressure, creepRes.zone);
+          if (creepRes.overpressure) {
+            this._applyPressureSpike(0.01, true);
+          }
+        }
+
         if (this.orderTimer <= 0) {
           this.orderTimer = 0;
           this._handleOrderExpired();
