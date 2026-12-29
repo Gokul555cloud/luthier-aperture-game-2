@@ -81,7 +81,7 @@ window.LuthierGame = window.LuthierGame || {};
     _onKeyDown(e) {
       const code = e.code;
       const prevented = [
-        "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"
+        "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab"
       ];
       if (prevented.includes(code)) {
         e.preventDefault();

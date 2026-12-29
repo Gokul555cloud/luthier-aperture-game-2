@@ -41,6 +41,8 @@
       onWheel: (wheel) => sceneManager.dispatch("onWheel", wheel)
     });
 
+    const playerUI = new LG.PlayerInterface(store, input);
+
     // Shared scene context
     const sceneContext = {
       engine,
@@ -53,6 +55,7 @@
       background,
       lighting,
       particles,
+      playerUI,
       sceneManager
     };
 
@@ -86,7 +89,8 @@
       textures,
       background,
       lighting,
-      particles
+      particles,
+      playerUI
     };
 
     // 6. Launch into live Title Scene & start engine loop

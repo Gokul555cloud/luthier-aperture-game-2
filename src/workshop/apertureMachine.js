@@ -24,6 +24,12 @@ window.LuthierGame = window.LuthierGame || {};
       // Aperture state: 0 (closed) .. 1 (wide open)
       this.aperture = spec.initialAperture;
       this.displayAperture = spec.initialAperture;
+      this.apertureVel = 0;
+
+      // Optical-acoustic focus state: 0 (soft diffuse) .. 1 (razor-sharp harmonic)
+      this.focus = Config.DEFAULT_FOCUS;
+      this.displayFocus = Config.DEFAULT_FOCUS;
+      this.focusVel = 0;
 
       // Order target state
       this.target = null; // null if inactive in current commission
@@ -32,8 +38,20 @@ window.LuthierGame = window.LuthierGame || {};
       this.wasAligned = false;
       this.completed = false;
       this.hovered = false;
+      this.hoverZone = null; // "ring" | "center" | "focus" | "plate" | null
       this.selected = false;
       this.dragging = false;
+      this.draggingFocus = false;
+
+      // Player action visual feedback states
+      this.selectPulse = 0;
+      this.dialPulse = 0;
+      this.focusPulse = 0;
+      this.centerPress = 0;
+      this.lastAdjustDir = 0;
+      this.lastAdjustTimer = 0;
+      this.activeKeyDir = 0; // -1 closing, 0 idle, +1 opening
+      this.activeFocusKeyDir = 0; // -1 softening, 0 idle, +1 sharpening
 
       // Mechanical creep / drift (introduced in later stages)
       this.driftPhase = Math.random() * Math.PI * 2;
@@ -58,6 +76,10 @@ window.LuthierGame = window.LuthierGame || {};
     reset(initialAperture = this.spec.initialAperture) {
       this.aperture = initialAperture;
       this.displayAperture = initialAperture;
+      this.apertureVel = 0;
+      this.focus = Config.DEFAULT_FOCUS;
+      this.displayFocus = Config.DEFAULT_FOCUS;
+      this.focusVel = 0;
       this.target = null;
       this.tolerance = Config.BASE_TOLERANCE;
       this.aligned = false;
@@ -66,6 +88,16 @@ window.LuthierGame = window.LuthierGame || {};
       this.driftRate = 0;
       this.flash = 0;
       this.rejectFlash = 0;
+      this.hoverZone = null;
+      this.draggingFocus = false;
+      this.selectPulse = 0;
+      this.dialPulse = 0;
+      this.focusPulse = 0;
+      this.centerPress = 0;
+      this.lastAdjustDir = 0;
+      this.lastAdjustTimer = 0;
+      this.activeKeyDir = 0;
+      this.activeFocusKeyDir = 0;
       for (const s of this.strings) {
         s.amp = 0;
         s.glow = 0;
@@ -98,19 +130,61 @@ window.LuthierGame = window.LuthierGame || {};
       this.setAperture(this.aperture + delta);
     }
 
+    setFocus(value) {
+      this.focus = clamp(value, 0.0, 1.0);
+      this._evaluateAlignment();
+    }
+
+    adjustFocus(delta) {
+      this.setFocus(this.focus + delta);
+    }
+
+    getEffectiveTolerance() {
+      // Sharper focus gently widens the resonant sweet spot (up to +20%)
+      return this.tolerance * (0.94 + this.focus * 0.26);
+    }
+
+    getFocusBonus() {
+      // Rewards players dialing sharp harmonic focus with extra purity/score
+      return 1 + Math.max(0, this.focus - 0.5) * 0.36;
+    }
+
     _evaluateAlignment() {
       if (this.target === null || this.completed) {
         this.aligned = false;
         return;
       }
       const dist = Math.abs(this.aperture - this.target);
-      this.aligned = dist <= this.tolerance;
+      this.aligned = dist <= this.getEffectiveTolerance();
     }
 
     getAccuracy() {
       if (this.target === null) return 0;
       const dist = Math.abs(this.aperture - this.target);
-      return clamp(1 - dist / (this.tolerance * 1.15), 0, 1);
+      const baseAcc = clamp(1 - dist / (this.getEffectiveTolerance() * 1.15), 0, 1);
+      // Sharp focus elevates acoustic purity reading slightly
+      return clamp(baseAcc * (0.85 + this.focus * 0.22), 0, 1);
+    }
+
+    pulseSelect() {
+      this.selectPulse = 1.0;
+    }
+
+    pulseDial(dir = 0) {
+      this.dialPulse = 1.0;
+      if (dir !== 0) {
+        this.lastAdjustDir = dir > 0 ? 1 : -1;
+        this.lastAdjustTimer = 0.55;
+      }
+    }
+
+    pulseFocus() {
+      this.focusPulse = 1.0;
+    }
+
+    _getFocusDialLocalPos() {
+      const half = this.radius * 1.02;
+      return { x: half - 22, y: -half + 22 };
     }
 
     pluck(power = 1.0, isSuccess = false, isMiss = false) {
@@ -120,6 +194,7 @@ window.LuthierGame = window.LuthierGame || {};
         s.phase = i * 0.4;
         s.glow = isSuccess ? 1.0 : (isMiss ? 0.2 : 0.65);
       }
+      this.centerPress = 1.0;
       if (isSuccess) {
         this.flash = 1.0;
       } else if (isMiss) {
@@ -128,9 +203,18 @@ window.LuthierGame = window.LuthierGame || {};
     }
 
     hitTest(wx, wy) {
-      const dist = Math.hypot(wx - this.x, wy - this.y);
+      const dx = wx - this.x;
+      const dy = wy - this.y;
+
+      // Upper-right knurled brass Focus collar thumbwheel
+      const fPos = this._getFocusDialLocalPos();
+      if (Math.hypot(dx - fPos.x, dy - fPos.y) <= 26) return "focus";
+
+      const dist = Math.hypot(dx, dy);
       if (dist <= this.innerMaxRadius * 0.72) return "center";
       if (dist <= this.radius + 14) return "ring";
+      // Clicking the engraved brass nameplate below selects the machine cleanly
+      if (Math.abs(dx) <= 98 && dy >= this.radius + 3 && dy <= this.radius + 49) return "plate";
       return null;
     }
 
@@ -144,16 +228,34 @@ window.LuthierGame = window.LuthierGame || {};
         this._evaluateAlignment();
       }
 
-      // Smooth spring display interpolation for the iris blades
-      const lerp = 1 - Math.exp(-16 * dt);
-      this.displayAperture += (this.aperture - this.displayAperture) * lerp;
-      this.bezelAngle += (this.aperture - this.bezelAngle) * lerp;
+      // Critically-damped spring animation for smooth, weighty circular iris blades
+      const stepDt = Math.min(0.05, dt);
+      const apertureStiff = 260;
+      const apertureDamp = 29;
+      const aForce = (this.aperture - this.displayAperture) * apertureStiff - this.apertureVel * apertureDamp;
+      this.apertureVel += aForce * stepDt;
+      this.displayAperture = clamp(this.displayAperture + this.apertureVel * stepDt, 0.0, 1.0);
+
+      // Smooth damped focus collar interpolation
+      const fForce = (this.focus - this.displayFocus) * 240 - this.focusVel * 28;
+      this.focusVel += fForce * stepDt;
+      this.displayFocus = clamp(this.displayFocus + this.focusVel * stepDt, 0.0, 1.0);
+
+      this.bezelAngle = this.displayAperture;
 
       // Glow & flash decay
       const targetGlow = this.aligned ? 1 : (this.completed ? 0.6 : 0);
       this.glowPulse += (targetGlow - this.glowPulse) * (1 - Math.exp(-9 * dt));
       this.flash = Math.max(0, this.flash - dt * 2.2);
       this.rejectFlash = Math.max(0, this.rejectFlash - dt * 2.8);
+      this.selectPulse = Math.max(0, this.selectPulse - dt * 2.8);
+      this.dialPulse = Math.max(0, this.dialPulse - dt * 3.8);
+      this.focusPulse = Math.max(0, this.focusPulse - dt * 3.6);
+      this.centerPress = Math.max(0, this.centerPress - dt * 5.2);
+      if (this.lastAdjustTimer > 0) {
+        this.lastAdjustTimer = Math.max(0, this.lastAdjustTimer - dt);
+        if (this.lastAdjustTimer === 0) this.lastAdjustDir = 0;
+      }
 
       // Update vibrating fret wires
       for (const s of this.strings) {
@@ -182,6 +284,10 @@ window.LuthierGame = window.LuthierGame || {};
 
       ctx.save();
       ctx.translate(x, y);
+      if (this.centerPress > 0.01) {
+        const s = 1 - Math.sin(this.centerPress * Math.PI) * 0.022;
+        ctx.scale(s, s);
+      }
 
       // 1. Cast shadow onto the walnut workbench
       ctx.save();
@@ -308,15 +414,14 @@ window.LuthierGame = window.LuthierGame || {};
       ctx.fillStyle = cavGrad;
       ctx.fillRect(-this.innerMaxRadius - 6, -this.innerMaxRadius - 6, (this.innerMaxRadius + 6) * 2, (this.innerMaxRadius + 6) * 2);
 
-      // Subtle inner brass label engraving inside soundhole
-      ctx.strokeStyle = this.aligned ? "rgba(114, 227, 164, 0.28)" : "rgba(246, 219, 150, 0.14)";
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(0, 0, 28, 0, Math.PI * 2);
-      ctx.stroke();
+      // Subtle inner brass label engraving & dynamic optical-acoustic focus reticle
+      this._drawAcousticFocusLens(ctx, openRadius, timeSeconds);
 
-      // 7. Articulated 8-Blade Brass Iris Aperture
+      // 7. True Circular 10-Blade Overlapping Camera-Iris Shutter
       this._drawIrisBlades(ctx, openRadius, this.innerMaxRadius + 6);
+
+      // 7b. Rotating inner actuator bearing ring with sliding slot pins
+      this._drawActuatorBarrel(ctx, this.innerMaxRadius + 2);
 
       // 8. Tuned Fret Wires / Vibrating Strings spanning across the aperture
       this._drawFretStrings(ctx, timeSeconds);
@@ -346,6 +451,41 @@ window.LuthierGame = window.LuthierGame || {};
       ctx.beginPath();
       ctx.arc(0, 0, this.innerMaxRadius + 4, 0, Math.PI * 2);
       ctx.stroke();
+
+      // Subtle interactive center-pluck target ring when hovering soundhole
+      if (this.hoverZone === "center") {
+        ctx.save();
+        ctx.strokeStyle = this.aligned ? "rgba(114, 227, 164, 0.92)" : "rgba(255, 224, 146, 0.78)";
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.arc(0, 0, this.innerMaxRadius * 0.70, timeSeconds * 0.8, timeSeconds * 0.8 + Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Outer ring hover cue when pointer is over the brass dial zone
+      if (this.hoverZone === "ring" && !this.dragging) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(255, 228, 158, 0.42)";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([10, 6]);
+        ctx.beginPath();
+        ctx.arc(0, 0, this.radius + 10, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 8b. Active Machine Corner Brackets, Focus Collar & Directional Tuning Chevron
+      if (this.selected) {
+        this._drawSelectionBrackets(ctx, bodyW * 0.5 + 10 + this.selectPulse * 8, timeSeconds);
+      }
+      this._drawMachineKeyBadge(ctx, -bodyW * 0.5 + 18, -bodyH * 0.5 + 18);
+      const fPos = this._getFocusDialLocalPos();
+      this._drawFocusDial(ctx, fPos.x, fPos.y, timeSeconds);
+      if (this.target !== null && !this.completed && !this.aligned && (this.selected || this.hovered || this.dragging)) {
+        this._drawDirectionCue(ctx, radius - 4, timeSeconds);
+      }
 
       // 9. Engraved Brass Nameplate below the machine
       this._drawNameplate(ctx);
@@ -459,12 +599,42 @@ window.LuthierGame = window.LuthierGame || {};
         knobGrad.addColorStop(1, "#66430f");
       }
       ctx.fillStyle = knobGrad;
+      const knobR = this.dragging ? 12.2 : (9.5 + this.dialPulse * 2.2);
       ctx.beginPath();
-      ctx.arc(kx, ky, this.dragging ? 11.5 : 9.5, 0, Math.PI * 2);
+      ctx.arc(kx, ky, knobR, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = "#3a2408";
       ctx.lineWidth = 1.6;
       ctx.stroke();
+
+      // Tactile ripple ring when scrolling or dragging the dial
+      if (this.dialPulse > 0.05 || this.dragging) {
+        ctx.strokeStyle = this.aligned
+          ? `rgba(114, 227, 164, ${(0.55 * Math.max(this.dialPulse, this.dragging ? 0.55 : 0)).toFixed(3)})`
+          : `rgba(255, 222, 138, ${(0.62 * Math.max(this.dialPulse, this.dragging ? 0.55 : 0)).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(kx, ky, knobR + 4 + (1 - this.dialPulse) * 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Live floating % readout pill beside knob while adjusting
+      if (this.dragging || this.dialPulse > 0.15 || this.activeKeyDir !== 0) {
+        const lx = Math.cos(curAngle) * (r + 22);
+        const ly = Math.sin(curAngle) * (r + 22);
+        ctx.fillStyle = "rgba(22, 12, 6, 0.92)";
+        ctx.strokeStyle = this.aligned ? "#72e3a4" : "#f6db96";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(lx - 21, ly - 10, 42, 20, 10);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = this.aligned ? "#b5ffd4" : "#fff1cf";
+        ctx.font = '700 10.5px Consolas, "Courier New", monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`${Math.round(this.aperture * 100)}%`, lx, ly + 0.5);
+      }
       ctx.restore();
     }
 
@@ -581,10 +751,76 @@ window.LuthierGame = window.LuthierGame || {};
       }
     }
 
+    _drawSelectionBrackets(ctx, dist, timeSeconds) {
+      const len = 18;
+      const pulse = 0.72 + Math.sin(timeSeconds * 5) * 0.28;
+      ctx.save();
+      ctx.strokeStyle = this.aligned
+        ? `rgba(114, 227, 164, ${(0.88 * pulse).toFixed(3)})`
+        : `rgba(246, 219, 150, ${(0.85 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 3;
+      ctx.lineCap = "round";
+      const signs = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      for (const [sx, sy] of signs) {
+        const bx = sx * dist;
+        const by = sy * dist;
+        ctx.beginPath();
+        ctx.moveTo(bx - sx * len, by);
+        ctx.lineTo(bx, by);
+        ctx.lineTo(bx, by - sy * len);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    _drawMachineKeyBadge(ctx, bx, by) {
+      const lit = this.selected || this.hovered;
+      ctx.save();
+      ctx.fillStyle = lit ? "#e6be6c" : "rgba(42, 26, 14, 0.9)";
+      ctx.strokeStyle = lit ? "#fff5d2" : "#a87a30";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(bx - 13, by - 13, 26, 26, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = lit ? "#221106" : "#f6db96";
+      ctx.font = '700 13px Consolas, "Courier New", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(this.spec.keyLabel, bx, by + 0.5);
+      ctx.restore();
+    }
+
+    _drawDirectionCue(ctx, r, timeSeconds) {
+      const dir = this.target > this.aperture ? 1 : -1;
+      const curAngle = this._valueToAngle(this.displayAperture);
+      const cueAngle = curAngle + dir * 0.24;
+      const bob = Math.sin(timeSeconds * 7) * 3;
+      const cx = Math.cos(cueAngle) * (r - 6) + Math.cos(cueAngle + dir * Math.PI * 0.5) * bob;
+      const cy = Math.sin(cueAngle) * (r - 6) + Math.sin(cueAngle + dir * Math.PI * 0.5) * bob;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(cueAngle + (dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5));
+      ctx.fillStyle = "#ffe08a";
+      ctx.strokeStyle = "#3a2408";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-5, -6);
+      ctx.lineTo(-2, 0);
+      ctx.lineTo(-5, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
     _drawNameplate(ctx) {
       const py = this.radius + 26;
-      const pw = 188;
-      const ph = 42;
+      const pw = 196;
+      const ph = 46;
 
       ctx.save();
       ctx.fillStyle = "rgba(12, 6, 3, 0.6)";
@@ -593,31 +829,57 @@ window.LuthierGame = window.LuthierGame || {};
       ctx.fill();
 
       const plateGrad = ctx.createLinearGradient(0, py - ph * 0.5, 0, py + ph * 0.5);
-      plateGrad.addColorStop(0, this.selected ? "#6e4d18" : "#442b14");
+      plateGrad.addColorStop(0, this.selected ? "#75521a" : "#442b14");
       plateGrad.addColorStop(1, "#26160a");
       ctx.fillStyle = plateGrad;
       ctx.strokeStyle = this.aligned ? "#72e3a4" : (this.selected ? "#f6db96" : "#a87a30");
-      ctx.lineWidth = this.aligned ? 2.4 : 1.6;
+      ctx.lineWidth = this.aligned || this.selected ? 2.4 : 1.6;
       ctx.beginPath();
       ctx.roundRect(-pw * 0.5, py - ph * 0.5, pw, ph, 7);
       ctx.fill();
       ctx.stroke();
 
-      // Machine title
+      // Machine title + ACTIVE dot indicator
       ctx.fillStyle = "#f7e7c4";
       ctx.font = '700 13px "Palatino Linotype", Georgia, serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(`${this.spec.roman} · ${this.spec.name}`, 0, py - 7);
+      const label = `${this.spec.roman} · ${this.spec.name}`;
+      ctx.fillText(label, this.selected ? 6 : 0, py - 8);
+      if (this.selected) {
+        ctx.fillStyle = this.aligned ? "#8ef0b8" : "#ffd87a";
+        ctx.beginPath();
+        ctx.arc(-pw * 0.5 + 18, py - 8, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
-      // Percentage + key hint readout
+      // Live dual keycap pills + status readout
       const pct = Math.round(this.aperture * 100);
       const status = this.target === null
         ? "REST"
         : (this.completed ? "RINGING" : (this.aligned ? "IN TUNE" : `${pct}%`));
+      const [openKey, closeKey] = this.spec.dialKeys.split(" / ");
+
+      const drawKeyChip = (kx, text, active) => {
+        ctx.fillStyle = active ? "#f0cb78" : "rgba(28, 16, 8, 0.8)";
+        ctx.strokeStyle = active ? "#fff7dc" : "rgba(214, 168, 86, 0.5)";
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.roundRect(kx - 10, py + 2, 20, 15, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = active ? "#221106" : "#ebd4a6";
+        ctx.font = '700 9.5px Consolas, "Courier New", monospace';
+        ctx.fillText(text, kx, py + 10);
+      };
+
+      drawKeyChip(-pw * 0.5 + 22, openKey, this.activeKeyDir > 0);
+      drawKeyChip(-pw * 0.5 + 46, closeKey, this.activeKeyDir < 0);
+
       ctx.fillStyle = this.aligned || this.completed ? "#8ef0b8" : "#dfc28a";
-      ctx.font = '600 11px Consolas, "Courier New", monospace';
-      ctx.fillText(`[${this.spec.dialKeys}]  ${this.spec.noteName} · ${status}`, 0, py + 10);
+      ctx.font = '700 11px Consolas, "Courier New", monospace';
+      ctx.textAlign = "right";
+      ctx.fillText(`${this.spec.noteName} · ${status}`, pw * 0.5 - 12, py + 10);
       ctx.restore();
     }
   }

@@ -26,8 +26,9 @@ window.LuthierGame = window.LuthierGame || {};
       this.streakSinceRestore = 0;
 
       // Overhead HUD buttons
-      this.muteBtn = { x: 1152, y: 58, r: 22, hovered: false };
-      this.pauseBtn = { x: 1212, y: 58, r: 22, hovered: false };
+      this.hintsBtn = { x: 1126, y: 58, r: 20, hovered: false };
+      this.muteBtn = { x: 1174, y: 58, r: 20, hovered: false };
+      this.pauseBtn = { x: 1222, y: 58, r: 20, hovered: false };
 
       // Pause overlay buttons
       this.pauseMenuBtns = [
@@ -38,9 +39,10 @@ window.LuthierGame = window.LuthierGame || {};
     }
 
     enter() {
-      const { store, particles } = this.context;
+      const { store, particles, playerUI } = this.context;
       store.resetRun();
       particles.resetEffects();
+      playerUI.reset();
 
       this.time = 0;
       this.dragState = null;
@@ -60,6 +62,12 @@ window.LuthierGame = window.LuthierGame || {};
 
     exit() {
       this.dragState = null;
+      this.machines.forEach((m) => {
+        m.hovered = false;
+        m.hoverZone = null;
+        m.dragging = false;
+        m.activeKeyDir = 0;
+      });
       this.context.scaler.canvas.style.cursor = "default";
     }
 
@@ -131,14 +139,35 @@ window.LuthierGame = window.LuthierGame || {};
       );
     }
 
+    _selectMachine(id, announce = true) {
+      const { store, audio, playerUI } = this.context;
+      const prev = store.get().selectedMachineId;
+      store.selectMachine(id);
+      this.machines.forEach((m) => {
+        m.selected = m.id === id;
+      });
+      const chosen = this.machines[id];
+      if (chosen) {
+        chosen.pulseSelect();
+        if (announce && prev !== id) {
+          audio.playIrisTick(0.88);
+          const status = chosen.target === null
+            ? "REST"
+            : (chosen.completed ? "RINGING" : (chosen.aligned ? "IN TUNE" : `${Math.round(chosen.aperture * 100)}%`));
+          playerUI.notify(`Selected ${chosen.spec.roman} · ${chosen.spec.name} (${status})`, "select", 1.8);
+        }
+      }
+    }
+
     _triggerPluck(specificMachineId = null) {
-      const { store, audio, particles, engine } = this.context;
+      const { store, audio, particles, engine, playerUI } = this.context;
       if (store.get().phase !== Config.PHASES.PLAYING) return;
       if (this.pluckCooldown > 0 || this.nextOrderDelay > 0) return;
 
       this.pluckCooldown = Config.PLUCK_COOLDOWN;
       this.leverPressed = 1.0;
       audio.playLeverClick();
+      playerUI.pulseKey("Space", 0.24);
 
       const targetsToCheck = specificMachineId !== null
         ? [this.machines[specificMachineId]]
@@ -155,6 +184,7 @@ window.LuthierGame = window.LuthierGame || {};
           targetM.pluck(0.7, false, false);
           audio.playPluck(targetM.spec.stringFreqs[2], targetM.aperture, true);
           particles.spawnWaveRing(targetM.x, targetM.y, 44, targetM.radius + 18, "rgba(246, 219, 150, 0.55)", 2, 0.45);
+          playerUI.notify(`Previewed ${targetM.spec.roman} · ${targetM.spec.name} (${targetM.spec.noteName})`, "select", 1.6);
           return;
         }
       }
@@ -248,7 +278,16 @@ window.LuthierGame = window.LuthierGame || {};
             this.stageBanner = { text: `Stage ${st.stage} · ${st.stageName}`, timer: 2.5 };
           }
           particles.spawnFloatingText(640, 274, `+${totalAward.toLocaleString()}`, "#fff4d2", 24);
+          playerUI.notify(`Commission complete! +${totalAward.toLocaleString()} pts`, "good", 2.2);
           this.nextOrderDelay = 0.72;
+        } else {
+          playerUI.notify(
+            alignedNow.length >= 2
+              ? `Chord struck! ${remaining.length} left`
+              : `Locked ${alignedNow[0].spec.roman} · ${alignedNow[0].spec.name}! ${remaining.length} left`,
+            "good",
+            1.9
+          );
         }
       } else {
         // Off-tune pluck feedback
@@ -263,6 +302,7 @@ window.LuthierGame = window.LuthierGame || {};
         const fx = specificMachineId !== null ? this.machines[specificMachineId].x : 640;
         const fy = specificMachineId !== null ? this.machines[specificMachineId].y - 68 : 265;
         particles.spawnFloatingText(fx, fy, "OFF TUNE", "#ff8773", 22);
+        playerUI.notify("Off tune — match the amber arc on the brass dial before plucking!", "warn", 2.2);
       }
     }
 
@@ -288,11 +328,12 @@ window.LuthierGame = window.LuthierGame || {};
     }
 
     update(dt) {
-      const { store, input, audio, particles } = this.context;
+      const { store, input, audio, particles, playerUI } = this.context;
       const phase = store.get().phase;
 
       this.time += dt;
       particles.update(dt);
+      playerUI.update(dt);
 
       if (phase === Config.PHASES.PAUSED) {
         return;
@@ -301,6 +342,14 @@ window.LuthierGame = window.LuthierGame || {};
       if (this.pluckCooldown > 0) this.pluckCooldown = Math.max(0, this.pluckCooldown - dt);
       if (this.leverPressed > 0) this.leverPressed = Math.max(0, this.leverPressed - dt * 5.2);
       if (this.stageBanner.timer > 0) this.stageBanner.timer = Math.max(0, this.stageBanner.timer - dt);
+
+      // Reset live keyboard indicator states before polling
+      for (const m of this.machines) {
+        m.activeKeyDir = 0;
+      }
+
+      const fineMod = input.isKeyDown("ShiftLeft") || input.isKeyDown("ShiftRight");
+      const speed = Config.KEY_DIAL_SPEED * (fineMod ? Config.FINE_DIAL_MULT : 1);
 
       // Keyboard continuous aperture dialing: Q/A (M1), W/S (M2), E/D (M3)
       const dialBindings = [
@@ -314,22 +363,26 @@ window.LuthierGame = window.LuthierGame || {};
         if (up !== down) {
           const dir = up ? 1 : -1;
           const m = this.machines[bind.id];
-          m.adjustAperture(dir * Config.KEY_DIAL_SPEED * dt);
-          store.selectMachine(bind.id);
-          this.machines.forEach((x) => { x.selected = x.id === bind.id; });
+          m.adjustAperture(dir * speed * dt);
+          m.activeKeyDir = dir;
+          m.pulseDial(dir);
+          this._selectMachine(bind.id, false);
           audio.playIrisTick(m.aperture);
         }
       }
 
-      // Arrow key fallback adjusts currently selected machine
-      if (input.isKeyDown("ArrowUp") || input.isKeyDown("ArrowRight")) {
+      // Arrow key adjusts currently selected machine
+      const arrowUp = input.isKeyDown("ArrowUp") || input.isKeyDown("ArrowRight");
+      const arrowDown = input.isKeyDown("ArrowDown") || input.isKeyDown("ArrowLeft");
+      if (arrowUp !== arrowDown) {
+        const dir = arrowUp ? 1 : -1;
         const m = this.machines[store.get().selectedMachineId];
-        m.adjustAperture(Config.KEY_DIAL_SPEED * dt);
-        audio.playIrisTick(m.aperture);
-      } else if (input.isKeyDown("ArrowDown") || input.isKeyDown("ArrowLeft")) {
-        const m = this.machines[store.get().selectedMachineId];
-        m.adjustAperture(-Config.KEY_DIAL_SPEED * dt);
-        audio.playIrisTick(m.aperture);
+        if (m) {
+          m.adjustAperture(dir * speed * dt);
+          m.activeKeyDir = dir;
+          m.pulseDial(dir);
+          audio.playIrisTick(m.aperture);
+        }
       }
 
       // Update each aperture machine & check sweet-spot entry chimes
@@ -338,6 +391,7 @@ window.LuthierGame = window.LuthierGame || {};
         if (res.justAligned) {
           audio.playSweetSpotLock(m.spec.stringFreqs[2]);
           particles.spawnWaveRing(m.x, m.y, m.innerMaxRadius - 12, m.radius + 14, "rgba(114, 227, 164, 0.72)", 2.5, 0.42);
+          playerUI.notify(`${m.spec.roman} · ${m.spec.name} locked IN TUNE!`, "good", 1.5);
         }
         store.syncMachine(m.id, {
           aperture: m.aperture,
@@ -396,6 +450,11 @@ window.LuthierGame = window.LuthierGame || {};
 
       // 8. Particles, soundwaves & floating callouts
       particles.renderFront(ctx);
+
+      // 8b. Player Interface — Active hover hints, action feedback & control strip
+      if (state.phase === Config.PHASES.PLAYING) {
+        this.context.playerUI.render(ctx, this.time, this.machines, state, this.leverHovered);
+      }
 
       // 7. Brief stage-up workshop ribbon
       if (this.stageBanner.timer > 0) {
@@ -525,13 +584,13 @@ window.LuthierGame = window.LuthierGame || {};
       }
       ctx.restore();
 
-      // Right: 4 Tuning Pins (lives) + Mute & Pause buttons
+      // Right: 4 Tuning Pins (lives) + Hints, Mute & Pause buttons
       ctx.save();
       ctx.fillStyle = "rgba(26, 15, 8, 0.65)";
       ctx.strokeStyle = "rgba(218, 174, 88, 0.48)";
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.roundRect(984, 18, 134, 82, 10);
+      ctx.roundRect(956, 18, 134, 82, 10);
       ctx.fill();
       ctx.stroke();
 
@@ -539,10 +598,10 @@ window.LuthierGame = window.LuthierGame || {};
       ctx.font = '600 10px Consolas, "Courier New", monospace';
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
-      ctx.fillText("TUNING PINS", 1051, 29);
+      ctx.fillText("TUNING PINS", 1023, 29);
 
       for (let i = 0; i < state.maxPins; i++) {
-        const px = 1009 + i * 28;
+        const px = 981 + i * 28;
         const py = 65;
         const active = i < state.pinsRemaining;
         ctx.fillStyle = active ? "#f4d27e" : "rgba(92, 62, 34, 0.45)";
@@ -561,6 +620,8 @@ window.LuthierGame = window.LuthierGame || {};
       }
       ctx.restore();
 
+      const hintsOn = this.context.playerUI.hintsVisible;
+      this._drawCircleBtn(ctx, this.hintsBtn, "?", hintsOn ? "#8ef0b8" : "#c8ab7c");
       this._drawCircleBtn(ctx, this.muteBtn, state.muted ? "OFF" : "SND", state.muted ? "#d98874" : "#f6db96");
       this._drawCircleBtn(ctx, this.pauseBtn, "II", "#f6db96");
     }
@@ -679,7 +740,7 @@ window.LuthierGame = window.LuthierGame || {};
 
     onKeyDown(code, _e, isRepeat) {
       if (isRepeat) return;
-      const { store, audio, sceneManager } = this.context;
+      const { store, audio, sceneManager, playerUI } = this.context;
 
       if (code === "KeyP" || code === "Escape") {
         this._togglePause();
@@ -688,6 +749,12 @@ window.LuthierGame = window.LuthierGame || {};
       if (code === "KeyM") {
         const muted = store.toggleMute();
         audio.setMuted(muted);
+        playerUI.notify(muted ? "Audio muted [M]" : "Audio enabled [M]", "select", 1.6);
+        return;
+      }
+      if (code === "KeyH") {
+        playerUI.pulseKey("KeyH", 0.3);
+        playerUI.toggleHints();
         return;
       }
       if (code === "F3") {
@@ -699,25 +766,32 @@ window.LuthierGame = window.LuthierGame || {};
 
       if (code === "Space" || code === "Enter") {
         this._triggerPluck(null);
+      } else if (code === "Tab") {
+        playerUI.pulseKey("Tab", 0.25);
+        const cur = store.get().selectedMachineId;
+        const activeIds = this.machines
+          .filter((m) => m.target !== null && !m.completed)
+          .map((m) => m.id);
+        const pool = activeIds.length > 0 ? activeIds : [0, 1, 2];
+        const idx = pool.indexOf(cur);
+        const nextId = pool[(idx + 1) % pool.length];
+        this._selectMachine(nextId, true);
       } else if (code === "Digit1") {
-        store.selectMachine(0);
-        this.machines.forEach((m) => { m.selected = m.id === 0; });
-        this._triggerPluck(0);
+        playerUI.pulseKey("Digit1", 0.28);
+        this._selectMachine(0, true);
       } else if (code === "Digit2") {
-        store.selectMachine(1);
-        this.machines.forEach((m) => { m.selected = m.id === 1; });
-        this._triggerPluck(1);
+        playerUI.pulseKey("Digit2", 0.28);
+        this._selectMachine(1, true);
       } else if (code === "Digit3") {
-        store.selectMachine(2);
-        this.machines.forEach((m) => { m.selected = m.id === 2; });
-        this._triggerPluck(2);
+        playerUI.pulseKey("Digit3", 0.28);
+        this._selectMachine(2, true);
       } else if (code === "KeyR") {
         sceneManager.switchTo("workshop");
       }
     }
 
     onPointerDown(pointer) {
-      const { store, audio, sceneManager } = this.context;
+      const { store, audio, sceneManager, playerUI } = this.context;
       audio.unlock();
 
       // Pause overlay clicks
@@ -735,9 +809,15 @@ window.LuthierGame = window.LuthierGame || {};
       }
 
       // Corner controls
+      if (Math.hypot(pointer.x - this.hintsBtn.x, pointer.y - this.hintsBtn.y) <= this.hintsBtn.r) {
+        audio.playLeverClick();
+        playerUI.toggleHints();
+        return;
+      }
       if (Math.hypot(pointer.x - this.muteBtn.x, pointer.y - this.muteBtn.y) <= this.muteBtn.r) {
         const muted = store.toggleMute();
         audio.setMuted(muted);
+        playerUI.notify(muted ? "Audio muted [M]" : "Audio enabled [M]", "select", 1.6);
         return;
       }
       if (Math.hypot(pointer.x - this.pauseBtn.x, pointer.y - this.pauseBtn.y) <= this.pauseBtn.r) {
@@ -755,8 +835,8 @@ window.LuthierGame = window.LuthierGame || {};
       for (const m of this.machines) {
         const zone = m.hitTest(pointer.x, pointer.y);
         if (zone) {
-          store.selectMachine(m.id);
-          this.machines.forEach((other) => { other.selected = other.id === m.id; });
+          this._selectMachine(m.id, zone === "ring" || zone === "plate");
+          if (zone === "plate") return;
           m.dragging = zone === "ring";
           this.dragState = {
             machineId: m.id,
@@ -784,17 +864,20 @@ window.LuthierGame = window.LuthierGame || {};
 
       if (this.dragState && this.dragState.mode === "ring") {
         const m = this.machines[this.dragState.machineId];
-        // Smooth radial-or-vertical drag: vertical upward opens the brass iris
+        // Smooth vertical drag: upward opens the brass iris, downward closes it
         const delta = (this.dragState.startY - pointer.y) / 190;
         const nextVal = this.dragState.startAperture + delta;
-        if (Math.abs(nextVal - m.aperture) > 0.008) {
+        if (Math.abs(nextVal - m.aperture) > 0.006) {
+          const dir = nextVal > m.aperture ? 1 : -1;
           m.setAperture(nextVal);
+          m.pulseDial(dir);
           audio.playIrisTick(m.aperture);
         }
         scaler.canvas.style.cursor = "ns-resize";
         return;
       }
 
+      this.hintsBtn.hovered = Math.hypot(pointer.x - this.hintsBtn.x, pointer.y - this.hintsBtn.y) <= this.hintsBtn.r;
       this.muteBtn.hovered = Math.hypot(pointer.x - this.muteBtn.x, pointer.y - this.muteBtn.y) <= this.muteBtn.r;
       this.pauseBtn.hovered = Math.hypot(pointer.x - this.pauseBtn.x, pointer.y - this.pauseBtn.y) <= this.pauseBtn.r;
       this.leverHovered = this._pointInLever(pointer.x, pointer.y);
@@ -803,10 +886,11 @@ window.LuthierGame = window.LuthierGame || {};
       for (const m of this.machines) {
         const z = m.hitTest(pointer.x, pointer.y);
         m.hovered = Boolean(z);
+        m.hoverZone = z;
         if (z) machineHover = z;
       }
 
-      if (this.muteBtn.hovered || this.pauseBtn.hovered || this.leverHovered || machineHover === "center") {
+      if (this.hintsBtn.hovered || this.muteBtn.hovered || this.pauseBtn.hovered || this.leverHovered || machineHover === "center" || machineHover === "plate") {
         scaler.canvas.style.cursor = "pointer";
       } else if (machineHover === "ring") {
         scaler.canvas.style.cursor = "ns-resize";
@@ -829,12 +913,15 @@ window.LuthierGame = window.LuthierGame || {};
 
     onWheel(wheel) {
       if (this.context.store.get().phase !== Config.PHASES.PLAYING) return;
+      const fineMod = this.context.input.isKeyDown("ShiftLeft") || this.context.input.isKeyDown("ShiftRight");
+      const step = fineMod ? Config.WHEEL_FINE_STEP : Config.WHEEL_DIAL_STEP;
       const dir = wheel.deltaY < 0 ? 1 : -1;
+
       for (const m of this.machines) {
         if (m.hitTest(wheel.x, wheel.y)) {
-          m.adjustAperture(dir * Config.WHEEL_DIAL_STEP);
-          this.context.store.selectMachine(m.id);
-          this.machines.forEach((other) => { other.selected = other.id === m.id; });
+          m.adjustAperture(dir * step);
+          m.pulseDial(dir);
+          this._selectMachine(m.id, false);
           this.context.audio.playIrisTick(m.aperture);
           return;
         }
@@ -842,7 +929,8 @@ window.LuthierGame = window.LuthierGame || {};
       // Fallback: adjust currently selected machine
       const sel = this.machines[this.context.store.get().selectedMachineId];
       if (sel) {
-        sel.adjustAperture(dir * Config.WHEEL_DIAL_STEP);
+        sel.adjustAperture(dir * step);
+        sel.pulseDial(dir);
         this.context.audio.playIrisTick(sel.aperture);
       }
     }

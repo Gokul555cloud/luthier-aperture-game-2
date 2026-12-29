@@ -60,6 +60,7 @@ window.LuthierGame = window.LuthierGame || {};
         name: m.name,
         noteName: m.noteName,
         aperture: m.initialAperture,
+        focus: Config.DEFAULT_FOCUS,
         target: null,
         tolerance: Config.BASE_TOLERANCE,
         aligned: false,
@@ -156,6 +157,7 @@ window.LuthierGame = window.LuthierGame || {};
         s.selectedMachineId = 1;
         s.machines.forEach((m, idx) => {
           m.aperture = Config.MACHINES[idx].initialAperture;
+          m.focus = Config.DEFAULT_FOCUS;
           m.target = null;
           m.tolerance = Config.BASE_TOLERANCE;
           m.aligned = false;

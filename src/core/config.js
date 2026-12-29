@@ -68,8 +68,14 @@ window.LuthierGame.Config = {
   MIN_TOLERANCE: 0.055,
   DRIFT_START_STAGE: 2,
   KEY_DIAL_SPEED: 0.62, // aperture units per second via keyboard
+  KEY_FOCUS_SPEED: 0.72, // focus units per second via Z/X
+  FINE_DIAL_MULT: 0.34, // Shift modifier for precision fine-tuning
   WHEEL_DIAL_STEP: 0.045,
+  WHEEL_FINE_STEP: 0.015,
+  DEFAULT_FOCUS: 0.68,
+  IRIS_BLADE_COUNT: 10,
   PLUCK_COOLDOWN: 0.22,
+  SHOW_HINTS_DEFAULT: true,
 
   // Acoustic commission chord names by stage flavor
   STAGE_NAMES: [
@@ -142,8 +148,8 @@ window.LuthierGame.Config = {
   // Bench master pluck lever hit area (logical coordinates)
   PLUCK_LEVER: {
     x: 640,
-    y: 642,
+    y: 648,
     width: 248,
-    height: 62
+    height: 56
   }
 };
