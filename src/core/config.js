@@ -62,15 +62,15 @@ window.LuthierGame.Config = {
 
   // Gameplay balance
   STARTING_PINS: 4,
-  BASE_ORDER_TIME: 17.0,
-  MIN_ORDER_TIME: 8.5,
+  BASE_ORDER_TIME: 17.5,
+  MIN_ORDER_TIME: 9.5,
   BASE_TOLERANCE: 0.105,
-  MIN_TOLERANCE: 0.055,
+  MIN_TOLERANCE: 0.058,
   DRIFT_START_STAGE: 2,
-  KEY_DIAL_SPEED: 0.62, // aperture units per second via keyboard
+  KEY_DIAL_SPEED: 0.60, // aperture units per second via keyboard
   KEY_FOCUS_SPEED: 0.72, // focus units per second via Z/X
   FINE_DIAL_MULT: 0.34, // Shift modifier for precision fine-tuning
-  WHEEL_DIAL_STEP: 0.045,
+  WHEEL_DIAL_STEP: 0.042,
   WHEEL_FINE_STEP: 0.015,
   DEFAULT_FOCUS: 0.68,
   IRIS_BLADE_COUNT: 10,
@@ -78,18 +78,18 @@ window.LuthierGame.Config = {
   CAPTURE_MIN_CLARITY: 0.62,
   CAPTURE_MIN_ALIGNMENT: 0.45,
   SILHOUETTE_BOUND_RADIUS: 16,
-  TARGET_BASE_SPEED: 0.78,
-  TARGET_MAX_SPEED: 1.55,
-  LIGHT_CAPTURE_BOOST: 0.14, // fraction of order light restored on partial capture
+  TARGET_BASE_SPEED: 0.72,
+  TARGET_MAX_SPEED: 1.42,
+  LIGHT_CAPTURE_BOOST: 0.15, // fraction of order light restored on partial capture
   LIGHT_MAX_DARKNESS: 0.62, // peak ambient dusk veil alpha when light runs out
   LIGHT_LOW_THRESHOLD: 0.28, // flicker + urgent crimson warning threshold
   PRESSURE_WARN_ZONE: 0.52,
   PRESSURE_CRITICAL_ZONE: 0.78,
-  PRESSURE_MISS_SPIKE: 0.22,
+  PRESSURE_MISS_SPIKE: 0.20,
   PRESSURE_PREMATURE_SPIKE: 0.06,
-  PRESSURE_EXPIRE_SPIKE: 0.30,
-  PRESSURE_CAPTURE_VENT: 0.14,
-  PRESSURE_PASSIVE_VENT: 0.014, // gentle natural cooling per second
+  PRESSURE_EXPIRE_SPIKE: 0.26,
+  PRESSURE_CAPTURE_VENT: 0.16,
+  PRESSURE_PASSIVE_VENT: 0.016, // gentle natural cooling per second
   PLUCK_COOLDOWN: 0.22,
   SHOW_HINTS_DEFAULT: true,
 
