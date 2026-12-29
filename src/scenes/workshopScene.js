@@ -645,33 +645,38 @@ window.LuthierGame = window.LuthierGame || {};
     }
 
     _drawTopHud(ctx, state) {
-      // Left: Score, Combo & Stage badge
+      // Left: Level, Score, Captured Silhouettes & Streak Multiplier
       ctx.save();
-      ctx.fillStyle = "rgba(26, 15, 8, 0.65)";
-      ctx.strokeStyle = "rgba(218, 174, 88, 0.48)";
+      ctx.fillStyle = "rgba(26, 15, 8, 0.72)";
+      ctx.strokeStyle = "rgba(218, 174, 88, 0.52)";
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.roundRect(24, 18, 272, 82, 10);
+      ctx.roundRect(22, 16, 298, 86, 10);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = "#dfbc78";
-      ctx.font = '600 11px Consolas, "Courier New", monospace';
+      ctx.font = '700 11px Consolas, "Courier New", monospace';
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      ctx.fillText(`STAGE ${state.stage} · ${state.stageName.toUpperCase()}`, 40, 29);
+      ctx.fillText(`LVL ${state.stage} · ${state.stageName.toUpperCase()}`, 36, 26);
 
       ctx.fillStyle = "#fff0cc";
-      ctx.font = '700 32px "Palatino Linotype", Georgia, serif';
-      ctx.fillText(state.score.toLocaleString(), 40, 45);
+      ctx.font = '700 30px "Palatino Linotype", Georgia, serif';
+      ctx.fillText(state.score.toLocaleString(), 36, 42);
+
+      // Captured Silhouettes badge
+      ctx.fillStyle = "#8ef0b8";
+      ctx.font = '700 11px Consolas, "Courier New", monospace';
+      ctx.fillText(`CAPTURED: ${state.silhouettesCaptured}`, 36, 80);
 
       const mult = this.context.store.getMultiplier();
       ctx.fillStyle = state.combo >= 2 ? "#8ef0b8" : "#d9b77c";
       ctx.font = '700 14px Consolas, "Courier New", monospace';
       ctx.textAlign = "right";
-      ctx.fillText(`×${mult}`, 280, 52);
+      ctx.fillText(`×${mult}`, 306, 48);
       ctx.font = '600 11px Consolas, "Courier New", monospace';
-      ctx.fillText(`${state.combo} STREAK`, 280, 74);
+      ctx.fillText(`${state.combo} STREAK`, 306, 70);
       ctx.restore();
 
       // Center: Active Commission Scroll & Timer Bar
@@ -806,40 +811,60 @@ window.LuthierGame = window.LuthierGame || {};
       }
       ctx.restore();
 
-      // Right: 4 Tuning Pins (lives) + Hints, Mute & Pause buttons
+      // Right: Tuning Pins (lives) + Live Pressure Readout + Hints, Mute & Pause buttons
       ctx.save();
-      ctx.fillStyle = "rgba(26, 15, 8, 0.65)";
-      ctx.strokeStyle = "rgba(218, 174, 88, 0.48)";
+      ctx.fillStyle = "rgba(26, 15, 8, 0.72)";
+      ctx.strokeStyle = state.pressureZone === "CRITICAL"
+        ? "rgba(255, 92, 74, 0.85)"
+        : "rgba(218, 174, 88, 0.52)";
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.roundRect(956, 18, 134, 82, 10);
+      ctx.roundRect(948, 16, 146, 86, 10);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = "#dfbc78";
-      ctx.font = '600 10px Consolas, "Courier New", monospace';
+      ctx.font = '700 10px Consolas, "Courier New", monospace';
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
-      ctx.fillText("TUNING PINS", 1023, 29);
+      ctx.fillText("TUNING PINS", 1021, 24);
 
       for (let i = 0; i < state.maxPins; i++) {
-        const px = 981 + i * 28;
-        const py = 65;
+        const px = 979 + i * 28;
+        const py = 50;
         const active = i < state.pinsRemaining;
         ctx.fillStyle = active ? "#f4d27e" : "rgba(92, 62, 34, 0.45)";
         ctx.strokeStyle = active ? "#5e3c10" : "rgba(180, 140, 88, 0.35)";
         ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.arc(px, py, 9.5, 0, Math.PI * 2);
+        ctx.arc(px, py, 9, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         if (active) {
           ctx.fillStyle = "#fff8e0";
           ctx.beginPath();
-          ctx.arc(px - 2.5, py - 2.5, 2.8, 0, Math.PI * 2);
+          ctx.arc(px - 2.5, py - 2.5, 2.6, 0, Math.PI * 2);
           ctx.fill();
         }
       }
+
+      // Compact live Pressure readout & mini bar at bottom of right HUD card
+      const pPct = Math.round(state.pressure * 100);
+      const pColor = state.pressureZone === "CRITICAL"
+        ? "#ff7a6b"
+        : (state.pressureZone === "WARNING" ? "#ffd27a" : "#8ef0b8");
+      ctx.fillStyle = pColor;
+      ctx.font = '700 10px Consolas, "Courier New", monospace';
+      ctx.fillText(`PRES ${pPct}% · ${state.pressureZone}`, 1021, 70);
+
+      ctx.fillStyle = "rgba(16, 9, 4, 0.85)";
+      ctx.beginPath();
+      ctx.roundRect(962, 86, 118, 6, 3);
+      ctx.fill();
+      ctx.fillStyle = pColor;
+      ctx.beginPath();
+      ctx.roundRect(962, 86, Math.max(4, 118 * state.pressure), 6, 3);
+      ctx.fill();
       ctx.restore();
 
       const hintsOn = this.context.playerUI.hintsVisible;
