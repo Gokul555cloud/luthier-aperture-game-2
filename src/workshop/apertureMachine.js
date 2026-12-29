@@ -166,6 +166,36 @@ window.LuthierGame = window.LuthierGame || {};
       return clamp(baseAcc * (0.85 + this.focus * 0.22), 0, 1);
     }
 
+    // Optical-acoustic silhouette clarity (0 = heavily blurred/ghosted, 1 = razor sharp)
+    getClarity() {
+      if (this.target === null) return 0;
+      if (this.completed) return 1;
+      const dist = Math.abs(this.displayAperture - this.target);
+      // Aperture directly brings the silhouette into sharp focus
+      const apertureNorm = clamp(1 - dist / 0.34, 0, 1);
+      const apertureSharp = Math.pow(apertureNorm, 1.32);
+      // Focus collar refines final optical peak crispness
+      const collarFactor = 0.72 + this.displayFocus * 0.28;
+      return clamp(apertureSharp * collarFactor, 0, 1);
+    }
+
+    // Signed split-image rangefinder offset (-1..+1) showing direction & distance to lock
+    getAlignmentOffset() {
+      if (this.target === null || this.completed) return 0;
+      return clamp((this.displayAperture - this.target) / 0.38, -1, 1);
+    }
+
+    getFocusStateLabel() {
+      if (this.target === null) return "REST";
+      if (this.completed) return "RINGING";
+      const c = this.getClarity();
+      if (this.aligned && c >= 0.78) return "SHARP";
+      if (this.aligned) return "LOCKED";
+      if (c >= 0.62) return "SOFT";
+      if (c >= 0.30) return "HAZY";
+      return "BLUR";
+    }
+
     pulseSelect() {
       this.selectPulse = 1.0;
     }
@@ -214,7 +244,7 @@ window.LuthierGame = window.LuthierGame || {};
       if (dist <= this.innerMaxRadius * 0.72) return "center";
       if (dist <= this.radius + 14) return "ring";
       // Clicking the engraved brass nameplate below selects the machine cleanly
-      if (Math.abs(dx) <= 98 && dy >= this.radius + 3 && dy <= this.radius + 49) return "plate";
+      if (Math.abs(dx) <= 102 && dy >= this.radius + 1 && dy <= this.radius + 58) return "plate";
       return null;
     }
 
@@ -416,6 +446,9 @@ window.LuthierGame = window.LuthierGame || {};
 
       // Subtle inner brass label engraving & dynamic optical-acoustic focus reticle
       this._drawAcousticFocusLens(ctx, openRadius, timeSeconds);
+
+      // 6b. Target Silhouette — blurred/split rangefinder ghosts snapping razor-sharp as iris focuses
+      this._drawTargetSilhouette(ctx, openRadius, timeSeconds);
 
       // 7. True Circular 10-Blade Overlapping Camera-Iris Shutter
       this._drawIrisBlades(ctx, openRadius, this.innerMaxRadius + 6);
@@ -683,6 +716,155 @@ window.LuthierGame = window.LuthierGame || {};
         }
       }
       ctx.restore();
+    }
+
+    _drawTargetSilhouette(ctx, openR, timeSeconds) {
+      if (this.target === null) return;
+
+      const clarity = this.getClarity();
+      const alignOff = this.getAlignmentOffset(); // signed -1..+1
+      const blurPx = this.completed ? 0 : Math.max(0, (1 - clarity) * 10.5);
+      const ghostOffset = this.completed ? 0 : alignOff * 28;
+      const scale = clamp((openR / 58), 0.52, 1.05) * (0.94 + clarity * 0.08);
+      const isLocked = this.completed || (this.aligned && clarity >= 0.72);
+      const primaryColor = isLocked ? "#9effc6" : (clarity >= 0.62 ? "#ffe89e" : "#e5ab5c");
+      const supportsFilter = typeof ctx.filter === "string";
+
+      const traceEmblem = (c) => {
+        if (this.id === 0) {
+          // Bass Spruce: Classical Luthier Tuning Fork Crest
+          c.beginPath();
+          c.moveTo(-11, -24);
+          c.lineTo(-11, 2);
+          c.quadraticCurveTo(-11, 14, 0, 14);
+          c.quadraticCurveTo(11, 14, 11, 2);
+          c.lineTo(11, -24);
+          c.moveTo(0, 14);
+          c.lineTo(0, 26);
+          c.moveTo(-7, 26);
+          c.lineTo(7, 26);
+        } else if (this.id === 1) {
+          // Tenor Cedar: Harmonic Star-Diamond Rosette
+          c.beginPath();
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2 - Math.PI * 0.5;
+            const r = i % 2 === 0 ? 25 : 10;
+            const px = Math.cos(a) * r;
+            const py = Math.sin(a) * r;
+            if (i === 0) c.moveTo(px, py);
+            else c.lineTo(px, py);
+          }
+          c.closePath();
+          c.moveTo(6, 0);
+          c.arc(0, 0, 6, 0, Math.PI * 2);
+        } else {
+          // Treble Maple: Acoustic Wave & Crescent Spire
+          c.beginPath();
+          c.moveTo(-22, 0);
+          c.bezierCurveTo(-14, -22, -6, 22, 0, -24);
+          c.bezierCurveTo(6, 22, 14, -22, 22, 0);
+          c.moveTo(0, -24);
+          c.arc(0, 0, 18, -Math.PI * 0.5, Math.PI * 1.5);
+        }
+      };
+
+      // Subtle horizontal rangefinder alignment centerline
+      ctx.save();
+      ctx.strokeStyle = isLocked
+        ? "rgba(114, 227, 164, 0.42)"
+        : "rgba(246, 219, 150, 0.18)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(-openR * 0.85, 0);
+      ctx.lineTo(openR * 0.85, 0);
+      ctx.stroke();
+      ctx.restore();
+
+      // Split-image rangefinder double-ghost silhouettes when defocused / misaligned
+      if (Math.abs(ghostOffset) > 1.2) {
+        const ghostAlpha = (0.28 + (1 - clarity) * 0.24) * clamp(1 - Math.abs(alignOff) * 0.25, 0.35, 1);
+        const renderGhost = (ox, color) => {
+          ctx.save();
+          ctx.translate(ox, 0);
+          ctx.scale(scale, scale);
+          if (supportsFilter && blurPx >= 0.5) {
+            ctx.filter = `blur(${(blurPx * 0.85 + 1.2).toFixed(1)}px)`;
+          }
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 3.2 + (1 - clarity) * 2.2;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.globalAlpha = ghostAlpha;
+          traceEmblem(ctx);
+          ctx.stroke();
+          ctx.restore();
+        };
+        renderGhost(-ghostOffset, "#ff9957");
+        renderGhost(ghostOffset, "#a8e6ff");
+      }
+
+      // Main silhouette core transitioning smoothly from soft blurred halo to razor-sharp lock
+      ctx.save();
+      ctx.scale(scale, scale);
+      if (supportsFilter && blurPx >= 0.4) {
+        ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
+      }
+      if (isLocked) {
+        ctx.shadowColor = "#72e3a4";
+        ctx.shadowBlur = 14 + Math.sin(timeSeconds * 8) * 4;
+      } else if (clarity >= 0.65) {
+        ctx.shadowColor = "#ffcf78";
+        ctx.shadowBlur = 8;
+      }
+
+      // Soft outer halo fill when defocused (ensures unmistakable blur even without CSS filter support)
+      if (clarity < 0.85 && !supportsFilter) {
+        ctx.strokeStyle = primaryColor;
+        ctx.globalAlpha = 0.22;
+        ctx.lineWidth = 10 * (1 - clarity) + 3;
+        traceEmblem(ctx);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = primaryColor;
+      ctx.lineWidth = isLocked ? 3.2 : (2.6 + (1 - clarity) * 1.8);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.globalAlpha = 0.46 + clarity * 0.54;
+      traceEmblem(ctx);
+      ctx.stroke();
+
+      // Razor-sharp inner specular core line emerging as focus locks
+      if (clarity >= 0.55) {
+        ctx.filter = "none";
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = isLocked ? "#ebfff3" : "#fff6d6";
+        ctx.lineWidth = 1.2;
+        ctx.globalAlpha = clamp((clarity - 0.55) / 0.45, 0, 1) * 0.92;
+        traceEmblem(ctx);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Alignment corner lock brackets snapping tight inside soundhole when sharp
+      if (clarity >= 0.72 || this.completed) {
+        const snap = clamp((clarity - 0.72) / 0.28, 0, 1);
+        const box = 28 + (1 - snap) * 14;
+        const tick = 7;
+        ctx.save();
+        ctx.strokeStyle = isLocked ? "#8ef0b8" : "#ffe08a";
+        ctx.lineWidth = isLocked ? 2.2 : 1.5;
+        ctx.globalAlpha = 0.35 + snap * 0.65;
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy]) => {
+          ctx.beginPath();
+          ctx.moveTo(sx * (box - tick), sy * box);
+          ctx.lineTo(sx * box, sy * box);
+          ctx.lineTo(sx * box, sy * (box - tick));
+          ctx.stroke();
+        });
+        ctx.restore();
+      }
     }
 
     _drawIrisBlades(ctx, openR, outerR) {
@@ -993,9 +1175,11 @@ window.LuthierGame = window.LuthierGame || {};
     }
 
     _drawNameplate(ctx) {
-      const py = this.radius + 26;
-      const pw = 196;
-      const ph = 46;
+      const py = this.radius + 29;
+      const pw = 200;
+      const ph = 54;
+      const clarity = this.getClarity();
+      const focusState = this.getFocusStateLabel();
 
       ctx.save();
       ctx.fillStyle = "rgba(12, 6, 3, 0.6)";
@@ -1020,19 +1204,15 @@ window.LuthierGame = window.LuthierGame || {};
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const label = `${this.spec.roman} · ${this.spec.name}`;
-      ctx.fillText(label, this.selected ? 6 : 0, py - 8);
+      ctx.fillText(label, this.selected ? 6 : 0, py - 14);
       if (this.selected) {
         ctx.fillStyle = this.aligned ? "#8ef0b8" : "#ffd87a";
         ctx.beginPath();
-        ctx.arc(-pw * 0.5 + 18, py - 8, 4, 0, Math.PI * 2);
+        ctx.arc(-pw * 0.5 + 18, py - 14, 4, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Live dual keycap pills + status readout
-      const pct = Math.round(this.aperture * 100);
-      const status = this.target === null
-        ? "REST"
-        : (this.completed ? "RINGING" : (this.aligned ? "IN TUNE" : `${pct}%`));
+      // Live dual keycap pills + focus sharpness status readout
       const [openKey, closeKey] = this.spec.dialKeys.split(" / ");
 
       const drawKeyChip = (kx, text, active) => {
@@ -1040,21 +1220,62 @@ window.LuthierGame = window.LuthierGame || {};
         ctx.strokeStyle = active ? "#fff7dc" : "rgba(214, 168, 86, 0.5)";
         ctx.lineWidth = 1.1;
         ctx.beginPath();
-        ctx.roundRect(kx - 10, py + 2, 20, 15, 3);
+        ctx.roundRect(kx - 10, py - 4, 20, 14, 3);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = active ? "#221106" : "#ebd4a6";
         ctx.font = '700 9.5px Consolas, "Courier New", monospace';
-        ctx.fillText(text, kx, py + 10);
+        ctx.fillText(text, kx, py + 3.5);
       };
 
       drawKeyChip(-pw * 0.5 + 22, openKey, this.activeKeyDir > 0);
       drawKeyChip(-pw * 0.5 + 46, closeKey, this.activeKeyDir < 0);
 
-      ctx.fillStyle = this.aligned || this.completed ? "#8ef0b8" : "#dfc28a";
-      ctx.font = '700 11px Consolas, "Courier New", monospace';
+      ctx.fillStyle = this.aligned || this.completed
+        ? "#8ef0b8"
+        : (clarity >= 0.62 ? "#ffe396" : "#dfc28a");
+      ctx.font = '700 10.5px Consolas, "Courier New", monospace';
       ctx.textAlign = "right";
-      ctx.fillText(`${this.spec.noteName} · ${status}`, pw * 0.5 - 12, py + 10);
+      ctx.fillText(`${this.spec.noteName} · ${focusState}`, pw * 0.5 - 12, py + 3.5);
+
+      // Dedicated Target Clarity / Sharpness meter bar across lower edge of nameplate
+      const barX = -pw * 0.5 + 12;
+      const barY = py + 15;
+      const barW = pw - 24;
+      const barH = 6;
+
+      ctx.fillStyle = "rgba(18, 10, 5, 0.85)";
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, barW, barH, 3);
+      ctx.fill();
+
+      if (this.target !== null) {
+        const fillW = Math.max(4, barW * (this.completed ? 1 : clarity));
+        const fillGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+        if (this.aligned || this.completed) {
+          fillGrad.addColorStop(0, "#3bc47d");
+          fillGrad.addColorStop(1, "#a8ffce");
+        } else {
+          fillGrad.addColorStop(0, "#a84a2a");
+          fillGrad.addColorStop(0.55, "#e09d38");
+          fillGrad.addColorStop(1, "#ffe799");
+        }
+        ctx.fillStyle = fillGrad;
+        ctx.beginPath();
+        ctx.roundRect(barX, barY, fillW, barH, 3);
+        ctx.fill();
+
+        // Crisp alignment notch pip showing rangefinder position centered when locked
+        if (!this.completed) {
+          const alignNorm = 0.5 + this.getAlignmentOffset() * 0.45;
+          const pipX = barX + barW * alignNorm;
+          ctx.fillStyle = this.aligned ? "#ffffff" : "#fff1c2";
+          ctx.beginPath();
+          ctx.arc(pipX, barY + barH * 0.5, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
       ctx.restore();
     }
   }

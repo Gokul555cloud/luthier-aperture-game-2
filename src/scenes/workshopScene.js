@@ -122,6 +122,7 @@ window.LuthierGame = window.LuthierGame || {};
         this.context.store.syncMachine(m.id, {
           aperture: m.aperture,
           focus: m.focus,
+          clarity: m.getClarity(),
           target: m.target,
           tolerance: m.tolerance,
           aligned: m.aligned,
@@ -410,11 +411,12 @@ window.LuthierGame = window.LuthierGame || {};
         if (res.justAligned) {
           audio.playSweetSpotLock(m.spec.stringFreqs[2]);
           particles.spawnWaveRing(m.x, m.y, m.innerMaxRadius - 12, m.radius + 14, "rgba(114, 227, 164, 0.72)", 2.5, 0.42);
-          playerUI.notify(`${m.spec.roman} · ${m.spec.name} locked IN TUNE!`, "good", 1.5);
+          playerUI.notify(`${m.spec.roman} · ${m.spec.name} locked ${m.getFocusStateLabel()} (${Math.round(m.getClarity() * 100)}%)!`, "good", 1.6);
         }
         store.syncMachine(m.id, {
           aperture: m.aperture,
           focus: m.focus,
+          clarity: m.getClarity(),
           target: m.target,
           tolerance: m.tolerance,
           aligned: m.aligned,
@@ -584,10 +586,18 @@ window.LuthierGame = window.LuthierGame || {};
           ctx.arc(cx, cy, done ? 5 : dotR * 0.65, 0, Math.PI * 2);
           ctx.fill();
 
+          // Live sharpness clarity ring wrapping each commission scroll indicator
+          const mClarity = m.getClarity();
+          ctx.strokeStyle = done || ok ? "#72e3a4" : "rgba(255, 212, 122, 0.9)";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 23, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * (done ? 1 : mClarity));
+          ctx.stroke();
+
           ctx.fillStyle = "#4a2c15";
           ctx.font = '700 10px Consolas, "Courier New", monospace';
           ctx.textAlign = "center";
-          ctx.fillText(m.spec.roman, cx, cy + 28);
+          ctx.fillText(m.spec.roman, cx, cy + 30);
         });
 
         // Countdown progress bar along bottom edge of scroll

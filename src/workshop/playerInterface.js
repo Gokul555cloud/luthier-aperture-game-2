@@ -115,13 +115,15 @@ window.LuthierGame = window.LuthierGame || {};
           }
           if (m.dragging) {
             const diff = m.target !== null ? m.target - m.aperture : 0;
+            const clarityPct = Math.round(m.getClarity() * 100);
+            const focusLbl = m.getFocusStateLabel();
             const hint = m.target === null
               ? `${Math.round(m.aperture * 100)}%`
               : m.aligned
-                ? `IN TUNE! Release & Pluck`
+                ? `${focusLbl} (${clarityPct}%) — Release & Pluck!`
                 : diff > 0
-                  ? `▲ Open slightly (${Math.round(m.aperture * 100)}%)`
-                  : `▼ Close slightly (${Math.round(m.aperture * 100)}%)`;
+                  ? `▲ Open · Clarity ${clarityPct}% (${focusLbl})`
+                  : `▼ Close · Clarity ${clarityPct}% (${focusLbl})`;
             pill = {
               x: m.x,
               y: m.y - m.radius - 44,
@@ -210,8 +212,9 @@ window.LuthierGame = window.LuthierGame || {};
           kind = "good";
         } else if (selected && selected.target !== null && !selected.completed) {
           const dir = selected.target > selected.aperture ? "▲ OPEN" : "▼ CLOSE";
-          displayText = `Selected ${selected.spec.roman} · ${selected.spec.name} (${Math.round(selected.aperture * 100)}%) — ${dir} with [${selected.spec.dialKeys}], Drag, or Scroll`;
-          kind = "neutral";
+          const clarityPct = Math.round(selected.getClarity() * 100);
+          displayText = `${selected.spec.roman} · ${selected.spec.name} · ${selected.getFocusStateLabel()} (${clarityPct}%) — ${dir} to sharpen silhouette`;
+          kind = selected.getClarity() >= 0.62 ? "dial" : "neutral";
         } else {
           const next = machines.find((m) => m.target !== null && !m.completed);
           if (next) {
