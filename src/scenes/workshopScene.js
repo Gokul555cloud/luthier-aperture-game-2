@@ -41,24 +41,34 @@ window.LuthierGame = window.LuthierGame || {};
       ];
     }
 
-    enter() {
+    enter(params = {}) {
       const { store, particles, playerUI } = this.context;
-      store.resetRun();
+      const startStage = params.startStage || 1;
+      const keepScore = Boolean(params.keepScore);
+
+      if (!keepScore) {
+        store.resetRun();
+      } else {
+        store.setPhase(Config.PHASES.PLAYING);
+      }
       particles.resetEffects();
       playerUI.reset();
       this.pressureGauge.reset();
+      store.updatePressure(this.pressureGauge.pressure, this.pressureGauge.getZone());
 
       this.time = 0;
       this.dragState = null;
       this.pluckCooldown = 0;
       this.leverPressed = 0;
       this.nextOrderDelay = 0;
+      this.pendingLevelComplete = false;
       this.streakSinceRestore = 0;
-      this.stageBanner = { text: "Stage I · Apprentice Bench", timer: 2.2 };
+      const s = store.get();
+      this.stageBanner = { text: `Stage ${s.stage} · ${s.stageName}`, timer: 2.2 };
 
       // Phase 12: Guided Level 1 starter progression (0..3 steps on first commission)
       this.introStep = 0;
-      this.introActive = true;
+      this.introActive = startStage === 1 && s.ordersCompleted === 0;
 
       this.machines.forEach((m, i) => {
         m.reset(Config.MACHINES[i].initialAperture);
@@ -362,12 +372,19 @@ window.LuthierGame = window.LuthierGame || {};
 
           if (store.get().stage > prevStage) {
             const st = store.get();
-            this.stageBanner = { text: `Stage ${st.stage} · ${st.stageName}`, timer: 2.5 };
+            if (prevStage === 1) {
+              this.pendingLevelComplete = true;
+              this.nextOrderDelay = 0.78;
+            } else {
+              this.stageBanner = { text: `Stage ${st.stage} · ${st.stageName}`, timer: 2.5 };
+            }
           }
           const lightTag = lightFrac >= 0.62 ? "GOLDEN LIGHT " : (lightFrac >= 0.30 ? "DUSK " : "LAST LIGHT ");
           particles.spawnFloatingText(640, 274, `${lightTag}+${totalAward.toLocaleString()}`, "#fff4d2", 24);
           playerUI.notify(`Captured in ${lightTag.trim()}! +${totalAward.toLocaleString()} pts`, "good", 2.2);
-          this.nextOrderDelay = 0.72;
+          if (!this.pendingLevelComplete) {
+            this.nextOrderDelay = 0.72;
+          }
         } else {
           playerUI.notify(
             alignedNow.length >= 2
@@ -581,6 +598,15 @@ window.LuthierGame = window.LuthierGame || {};
         store.updateOrderTimer(this.orderTimer, 1.0);
         if (this.nextOrderDelay <= 0) {
           this.nextOrderDelay = 0;
+          if (this.pendingLevelComplete) {
+            this.pendingLevelComplete = false;
+            this.context.sceneManager.switchTo("summary", {
+              mode: "level_complete",
+              completedStage: 1,
+              nextStage: 2
+            });
+            return;
+          }
           this._spawnNextOrder();
         }
       } else if (phase === Config.PHASES.PLAYING) {

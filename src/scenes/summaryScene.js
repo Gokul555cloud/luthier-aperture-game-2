@@ -10,13 +10,19 @@ window.LuthierGame = window.LuthierGame || {};
     constructor(context) {
       super("summary", context);
       this.time = 0;
+      this.mode = "game_over"; // "game_over" | "level_complete"
+      this.completedStage = 1;
+      this.nextStage = 2;
       this.machines = Config.MACHINES.map((spec) => new ApertureMachine(spec, context.textures));
-      this.replayBtn = { x: 520, y: 500, w: 230, h: 58, hovered: false };
-      this.titleBtn = { x: 768, y: 500, w: 210, h: 58, hovered: false };
+      this.replayBtn = { x: 520, y: 500, w: 256, h: 58, hovered: false };
+      this.titleBtn = { x: 786, y: 500, w: 196, h: 58, hovered: false };
     }
 
-    enter() {
+    enter(params = {}) {
       this.time = 0;
+      this.mode = params.mode || "game_over";
+      this.completedStage = params.completedStage || 1;
+      this.nextStage = params.nextStage || 2;
       this.machines.forEach((m, i) => {
         m.reset(0.28 + i * 0.14);
       });
@@ -69,16 +75,22 @@ window.LuthierGame = window.LuthierGame || {};
       ctx.fill();
       ctx.stroke();
 
+      const isVictory = this.mode === "level_complete";
+
       // Header
-      ctx.fillStyle = "#dfbc78";
+      ctx.fillStyle = isVictory ? "#8ef0b8" : "#dfbc78";
       ctx.font = '600 12px Consolas, "Courier New", monospace';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText("WORKSHOP SHIFT LEDGER", cx, cy - 158);
+      ctx.fillText(
+        isVictory ? `LEVEL ${this.completedStage} COMPLETE · APPRENTICE BENCH` : "WORKSHOP SHIFT LEDGER",
+        cx,
+        cy - 158
+      );
 
       ctx.fillStyle = "#fff1cf";
       ctx.font = '700 42px "Palatino Linotype", Georgia, serif';
-      ctx.fillText("All Pins Slack", cx, cy - 114);
+      ctx.fillText(isVictory ? "Workshop Mastered!" : "All Pins Slack", cx, cy - 114);
 
       // Score readout
       ctx.fillStyle = "#ffdf8c";
@@ -121,7 +133,7 @@ window.LuthierGame = window.LuthierGame || {};
       });
 
       // Buttons
-      this._drawButton(ctx, this.replayBtn, "PLAY AGAIN", true);
+      this._drawButton(ctx, this.replayBtn, isVictory ? `PROCEED TO LEVEL ${this.nextStage}` : "PLAY AGAIN", true);
       this._drawButton(ctx, this.titleBtn, "TITLE", false);
       ctx.restore();
     }
@@ -156,11 +168,22 @@ window.LuthierGame = window.LuthierGame || {};
       return x >= b.x - b.w * 0.5 && x <= b.x + b.w * 0.5 && y >= b.y - b.h * 0.5 && y <= b.y + b.h * 0.5;
     }
 
+    _proceedPrimary() {
+      this.context.audio.playLeverClick();
+      if (this.mode === "level_complete") {
+        this.context.sceneManager.switchTo("workshop", {
+          startStage: this.nextStage,
+          keepScore: true
+        });
+      } else {
+        this.context.sceneManager.switchTo("workshop");
+      }
+    }
+
     onKeyDown(code, _e, isRepeat) {
       if (isRepeat) return;
       if (code === "Enter" || code === "Space" || code === "KeyR") {
-        this.context.audio.playLeverClick();
-        this.context.sceneManager.switchTo("workshop");
+        this._proceedPrimary();
       } else if (code === "Escape") {
         this.context.sceneManager.switchTo("title");
       }
@@ -175,8 +198,7 @@ window.LuthierGame = window.LuthierGame || {};
     onPointerDown(pointer) {
       this.context.audio.unlock();
       if (this._hit(this.replayBtn, pointer.x, pointer.y)) {
-        this.context.audio.playLeverClick();
-        this.context.sceneManager.switchTo("workshop");
+        this._proceedPrimary();
       } else if (this._hit(this.titleBtn, pointer.x, pointer.y)) {
         this.context.audio.playLeverClick();
         this.context.sceneManager.switchTo("title");
