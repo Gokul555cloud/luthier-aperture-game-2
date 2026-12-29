@@ -34,11 +34,13 @@ window.LuthierGame = window.LuthierGame || {};
     render(ctx) {
       const state = this.context.store.get();
 
-      // Background workshop gently dimmed
-      this.context.background.render(ctx, this.time);
+      // Background workshop gently dimmed with full lighting & rigs
+      this.context.background.render(ctx, this.time, 0, 0, this.machines);
+      this.context.lighting.renderBehind(ctx, this.time, this.machines, 0);
       for (const m of this.machines) {
         m.render(ctx, this.time);
       }
+      this.context.lighting.renderFront(ctx, this.time);
       this.context.particles.renderFront(ctx);
 
       ctx.save();

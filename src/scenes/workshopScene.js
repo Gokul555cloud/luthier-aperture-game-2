@@ -366,27 +366,35 @@ window.LuthierGame = window.LuthierGame || {};
     }
 
     render(ctx) {
-      const { store, background, particles } = this.context;
+      const { store, background, lighting, particles, input } = this.context;
       const state = store.get();
+      const px = ((input.pointer.x / Config.WORLD_WIDTH) - 0.5) * 2;
+      const py = ((input.pointer.y / Config.WORLD_HEIGHT) - 0.5) * 2;
 
-      // 1. Sunlit acoustic workshop background
-      background.render(ctx, this.time);
+      // 1. Multi-layer acoustic workshop background, instruments & aperture rigs
+      background.render(ctx, this.time, px, py, this.machines);
 
-      // 2. Sympathetic resonance arcs behind machines
+      // 2. Atmospheric window sunbeams, per-rig pendant lamp cones & haze wisps
+      lighting.renderBehind(ctx, this.time, this.machines, px);
+
+      // 3. Sympathetic resonance arcs behind machines
       particles.renderBehind(ctx);
 
-      // 3. The 3 Soundboard-Fret Aperture Machines
+      // 4. The 3 Soundboard-Fret Aperture Machines (REST machines gently dimmed)
       for (const m of this.machines) {
-        m.render(ctx, this.time);
+        m.render(ctx, this.time, { showRestDim: true });
       }
 
-      // 4. Overhead brass commission rail & diegetic HUD
+      // 5. Physical brass lamp shades & outer woodsmoke vignette
+      lighting.renderFront(ctx, this.time);
+
+      // 6. Overhead brass commission rail & diegetic HUD
       this._drawTopHud(ctx, state);
 
-      // 5. Lower bench master brass PLUCK / RESONATE lever
+      // 7. Lower bench master brass PLUCK / RESONATE lever
       this._drawPluckLever(ctx, state);
 
-      // 6. Particles, soundwaves & floating callouts
+      // 8. Particles, soundwaves & floating callouts
       particles.renderFront(ctx);
 
       // 7. Brief stage-up workshop ribbon

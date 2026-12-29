@@ -16,9 +16,10 @@
     const audio = new LG.AcousticAudio(store);
     const sceneManager = new LG.SceneManager(store, bus);
 
-    // 2. Workshop procedural assets & ambient particles
+    // 2. Workshop procedural assets, atmospheric lighting & ambient particles
     const textures = new LG.TextureCache();
     const background = new LG.WorkshopBackground(textures);
+    const lighting = new LG.WorkshopLighting();
     const particles = new LG.WorkshopParticles();
 
     // 3. Engine loop
@@ -50,6 +51,7 @@
       input,
       textures,
       background,
+      lighting,
       particles,
       sceneManager
     };
@@ -83,6 +85,7 @@
       sceneManager,
       textures,
       background,
+      lighting,
       particles
     };
 

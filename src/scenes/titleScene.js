@@ -50,18 +50,29 @@ window.LuthierGame = window.LuthierGame || {};
     }
 
     render(ctx) {
-      // 1. Live cached sunlit acoustic workshop background
-      this.context.background.render(ctx, this.time);
+      // Smooth pointer-driven subtle depth parallax (far/mid planes only)
+      const p = this.context.input.pointer;
+      const px = ((p.x / Config.WORLD_WIDTH) - 0.5) * 2;
+      const py = ((p.y / Config.WORLD_HEIGHT) - 0.5) * 2;
 
-      // 2. Ambient particles behind machines
+      // 1. Multi-layer sunlit acoustic workshop background & brass stanchion rigs
+      this.context.background.render(ctx, this.time, px, py, this.machines);
+
+      // 2. Volumetric window sunbeams, hanging lamp cones & haze wisps
+      this.context.lighting.renderBehind(ctx, this.time, this.machines, px);
+
+      // 3. Ambient particles behind machines
       this.context.particles.renderBehind(ctx);
 
-      // 3. Three animated soundboard-fret aperture machines
+      // 4. Three animated soundboard-fret aperture machines
       for (const m of this.machines) {
         m.render(ctx, this.time);
       }
 
-      // 4. Foreground dust motes & ambient soundwave rings
+      // 5. Physical brass pendant lamp shades & outer workshop vignette
+      this.context.lighting.renderFront(ctx, this.time);
+
+      // 6. Foreground dust motes & ambient soundwave rings
       this.context.particles.renderFront(ctx);
 
       // 5. Overhead warm vignette scrim for title plaque legibility

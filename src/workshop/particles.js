@@ -18,15 +18,17 @@ window.LuthierGame = window.LuthierGame || {};
 
     _seedDust() {
       this.dust = [];
-      for (let i = 0; i < 48; i++) {
+      for (let i = 0; i < 62; i++) {
+        const depth = Math.random(); // 0 = far fine dust, 1 = near soft sunlit bokeh mote
         this.dust.push({
           x: Math.random() * Config.WORLD_WIDTH,
           y: Math.random() * Config.WORLD_HEIGHT,
-          r: 0.8 + Math.random() * 2.1,
-          vx: 8 + Math.random() * 14,
-          vy: -4 + Math.random() * 10,
-          alpha: 0.14 + Math.random() * 0.42,
-          phase: Math.random() * Math.PI * 2
+          r: 0.7 + depth * 3.1,
+          vx: 6 + depth * 18,
+          vy: -3 + Math.random() * 8,
+          alpha: 0.08 + (1 - Math.abs(depth - 0.55)) * 0.34,
+          phase: Math.random() * Math.PI * 2,
+          bokeh: depth > 0.78
         });
       }
     }
@@ -209,14 +211,25 @@ window.LuthierGame = window.LuthierGame || {};
         ctx.restore();
       }
 
-      // Ambient drifting dust motes in the warm sunbeams
+      // Ambient drifting dust motes & near soft bokeh specks in sunbeams
       for (const d of this.dust) {
         const twinkle = 0.72 + Math.sin(d.phase * 1.5) * 0.28;
+        const a = d.alpha * twinkle;
         ctx.save();
-        ctx.fillStyle = `rgba(255, 236, 186, ${(d.alpha * twinkle).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-        ctx.fill();
+        if (d.bokeh) {
+          const g = ctx.createRadialGradient(d.x, d.y, 0, d.x, d.y, d.r * 1.8);
+          g.addColorStop(0, `rgba(255, 238, 192, ${(a * 0.85).toFixed(3)})`);
+          g.addColorStop(1, "rgba(255, 224, 152, 0)");
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, d.r * 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = `rgba(255, 236, 186, ${a.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
       }
 

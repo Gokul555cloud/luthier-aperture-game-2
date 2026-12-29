@@ -175,9 +175,10 @@ window.LuthierGame = window.LuthierGame || {};
       return { justAligned };
     }
 
-    render(ctx, timeSeconds = 0) {
+    render(ctx, timeSeconds = 0, options = {}) {
       const { x, y, radius } = this;
       const openRadius = this.innerMinRadius + (this.innerMaxRadius - this.innerMinRadius) * this.displayAperture;
+      this.restingVisual = Boolean(options.showRestDim && this.target === null);
 
       ctx.save();
       ctx.translate(x, y);
@@ -226,17 +227,37 @@ window.LuthierGame = window.LuthierGame || {};
 
       // Subtle bevel shading across soundboard face
       const faceShade = ctx.createLinearGradient(-radius, -radius, radius, radius);
-      faceShade.addColorStop(0, "rgba(255, 232, 186, 0.20)");
+      faceShade.addColorStop(0, "rgba(255, 232, 186, 0.22)");
       faceShade.addColorStop(0.5, "rgba(0, 0, 0, 0)");
-      faceShade.addColorStop(1, "rgba(20, 9, 4, 0.32)");
+      faceShade.addColorStop(1, "rgba(20, 9, 4, 0.34)");
       ctx.fillStyle = faceShade;
       ctx.fillRect(-bodyW * 0.5, -bodyH * 0.5, bodyW, bodyH);
+
+      // Gentle dimming overlay when machine is resting (clear visual hierarchy vs active rigs)
+      if (this.restingVisual) {
+        ctx.fillStyle = "rgba(18, 10, 5, 0.34)";
+        ctx.fillRect(-bodyW * 0.5, -bodyH * 0.5, bodyW, bodyH);
+      }
+      ctx.restore();
+
+      // Overhead pendant lamp rim highlight along the top bevel edges
+      ctx.save();
+      ctx.strokeStyle = this.restingVisual
+        ? "rgba(246, 219, 150, 0.16)"
+        : (this.aligned ? "rgba(174, 255, 210, 0.78)" : "rgba(255, 234, 174, 0.62)");
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-bodyW * 0.5 + chamfer, -bodyH * 0.5 + 1);
+      ctx.lineTo(bodyW * 0.5 - chamfer, -bodyH * 0.5 + 1);
+      ctx.stroke();
       ctx.restore();
 
       // Brass edge molding around soundboard housing
       this._traceOctagon(ctx, bodyW * 0.5, bodyH * 0.5, chamfer);
-      ctx.strokeStyle = this.selected ? "#f6db96" : "#8f6426";
-      ctx.lineWidth = this.selected ? 5 : 3.5;
+      ctx.strokeStyle = this.aligned
+        ? "#8ef0b8"
+        : (this.selected ? "#f6db96" : (this.restingVisual ? "#664a22" : "#a87a32"));
+      ctx.lineWidth = this.selected || this.aligned ? 5 : 3.5;
       ctx.stroke();
 
       // Corner brass mounting bolts
