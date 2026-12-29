@@ -139,10 +139,12 @@ window.LuthierGame = window.LuthierGame || {};
 
       this.orderDuration = duration;
       this.orderTimer = duration;
+      this.context.lighting.triggerSurge(0.75);
       this.context.store.setActiveOrder(
         { title: orderTitle, requiredIds, targets, tolerance },
         duration
       );
+      this.context.store.updateOrderTimer(duration, 1.0);
     }
 
     _selectMachine(id, announce = true) {
@@ -271,8 +273,21 @@ window.LuthierGame = window.LuthierGame || {};
         const remaining = this.machines.filter((m) => m.target !== null && !m.completed);
         const orderDone = remaining.length === 0;
         const mult = store.getMultiplier();
-        const timeBonus = orderDone ? Math.round((this.orderTimer / this.orderDuration) * 180) : 0;
-        const totalAward = (strikePoints + timeBonus) * mult;
+        const lightFrac = this.orderDuration > 0 ? Math.max(0, Math.min(1, this.orderTimer / this.orderDuration)) : 0;
+
+        // Phase 07: Reward capturing before available light fades!
+        const lightBonus = Math.round(lightFrac * (orderDone ? 240 : 95) * alignedNow.length);
+        const totalAward = (strikePoints + lightBonus) * mult;
+
+        // Partial capture briefly restores workshop light so skillful snaps push back dusk
+        this.context.lighting.triggerSurge(orderDone ? 0.95 : 0.65);
+        if (!orderDone) {
+          this.orderTimer = Math.min(
+            this.orderDuration,
+            this.orderTimer + this.orderDuration * Config.LIGHT_CAPTURE_BOOST
+          );
+          particles.spawnFloatingText(640, 212, `+LIGHT`, "#ffe799", 20);
+        }
 
         const prevStage = store.get().stage;
         store.recordScore(totalAward, {
@@ -295,14 +310,15 @@ window.LuthierGame = window.LuthierGame || {};
             const st = store.get();
             this.stageBanner = { text: `Stage ${st.stage} · ${st.stageName}`, timer: 2.5 };
           }
-          particles.spawnFloatingText(640, 274, `+${totalAward.toLocaleString()}`, "#fff4d2", 24);
-          playerUI.notify(`Commission complete! +${totalAward.toLocaleString()} pts`, "good", 2.2);
+          const lightTag = lightFrac >= 0.62 ? "GOLDEN LIGHT " : (lightFrac >= 0.30 ? "DUSK " : "LAST LIGHT ");
+          particles.spawnFloatingText(640, 274, `${lightTag}+${totalAward.toLocaleString()}`, "#fff4d2", 24);
+          playerUI.notify(`Captured in ${lightTag.trim()}! +${totalAward.toLocaleString()} pts`, "good", 2.2);
           this.nextOrderDelay = 0.72;
         } else {
           playerUI.notify(
             alignedNow.length >= 2
-              ? `Chord struck! ${remaining.length} left`
-              : `Locked ${alignedNow[0].spec.roman} · ${alignedNow[0].spec.name}! ${remaining.length} left`,
+              ? `Chord capture! +Light restored · ${remaining.length} left`
+              : `Captured ${alignedNow[0].spec.roman} · +Light restored · ${remaining.length} left`,
             "good",
             1.9
           );
@@ -329,7 +345,8 @@ window.LuthierGame = window.LuthierGame || {};
       this.streakSinceRestore = 0;
       audio.playMissThud();
       engine.addShake(9);
-      particles.spawnFloatingText(640, 250, "STRING SLACK!", "#ff745c", 30);
+      particles.spawnFloatingText(640, 250, "LIGHT FADED!", "#ff745c", 30);
+      this.context.playerUI.notify("The light faded before capture — stay quick!", "warn", 2.4);
 
       this.machines.forEach((m) => {
         if (m.target !== null && !m.completed) {
@@ -445,13 +462,15 @@ window.LuthierGame = window.LuthierGame || {};
       // Commission timer countdown or brief inter-commission breath
       if (this.nextOrderDelay > 0) {
         this.nextOrderDelay -= dt;
+        store.updateOrderTimer(this.orderTimer, 1.0);
         if (this.nextOrderDelay <= 0) {
           this.nextOrderDelay = 0;
           this._spawnNextOrder();
         }
       } else if (phase === Config.PHASES.PLAYING) {
         this.orderTimer -= dt;
-        store.updateOrderTimer(this.orderTimer);
+        const lv = this.orderDuration > 0 ? Math.max(0, Math.min(1, this.orderTimer / this.orderDuration)) : 0;
+        store.updateOrderTimer(this.orderTimer, lv);
         if (this.orderTimer <= 0) {
           this.orderTimer = 0;
           this._handleOrderExpired();
@@ -465,22 +484,26 @@ window.LuthierGame = window.LuthierGame || {};
       const px = ((input.pointer.x / Config.WORLD_WIDTH) - 0.5) * 2;
       const py = ((input.pointer.y / Config.WORLD_HEIGHT) - 0.5) * 2;
 
+      const lightLv = this.nextOrderDelay > 0
+        ? 1.0
+        : (this.orderDuration > 0 ? Math.max(0, Math.min(1, this.orderTimer / this.orderDuration)) : 0);
+
       // 1. Multi-layer acoustic workshop background, instruments & aperture rigs
       background.render(ctx, this.time, px, py, this.machines);
 
       // 2. Atmospheric window sunbeams, per-rig pendant lamp cones & haze wisps
-      lighting.renderBehind(ctx, this.time, this.machines, px);
+      lighting.renderBehind(ctx, this.time, this.machines, px, lightLv);
 
       // 3. Sympathetic resonance arcs behind machines
       particles.renderBehind(ctx);
 
-      // 4. The 3 Soundboard-Fret Aperture Machines (REST machines gently dimmed)
+      // 4. The 3 Soundboard-Fret Aperture Machines (REST dimmed + subtle cavity dusk fade)
       for (const m of this.machines) {
-        m.render(ctx, this.time, { showRestDim: true });
+        m.render(ctx, this.time, { showRestDim: true, lightLevel: lightLv });
       }
 
-      // 5. Physical brass lamp shades & outer woodsmoke vignette
-      lighting.renderFront(ctx, this.time);
+      // 5. Physical brass lamp shades, dusk visibility fade veil & surge flash
+      lighting.renderFront(ctx, this.time, lightLv);
 
       // 6. Overhead brass commission rail & diegetic HUD
       this._drawTopHud(ctx, state);
@@ -618,17 +641,69 @@ window.LuthierGame = window.LuthierGame || {};
           ctx.fillText(m.spec.roman, cx, cy + 30);
         });
 
-        // Countdown progress bar along bottom edge of scroll
+        // Sunburst / Available Light Gauge along bottom edge of commission scroll
         const frac = this.orderDuration > 0 ? Math.max(0, Math.min(1, this.orderTimer / this.orderDuration)) : 0;
-        ctx.fillStyle = "rgba(58, 34, 16, 0.25)";
+        const lightPct = Math.round(frac * 100);
+        const lowPulse = frac < Config.LIGHT_LOW_THRESHOLD
+          ? 0.72 + Math.sin(this.time * 12) * 0.28
+          : 1.0;
+
+        // Engraved miniature sun/lamp emblem on left of light bar
+        const sunX = 381;
+        const sunY = 89.5;
+        ctx.save();
+        ctx.globalAlpha = lowPulse;
+        ctx.fillStyle = frac > 0.5 ? "#d9821e" : (frac > 0.25 ? "#c9621a" : "#c83b2b");
         ctx.beginPath();
-        ctx.roundRect(374, 86, 532, 7, 4);
+        ctx.arc(sunX, sunY, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.lineWidth = 1.2;
+        for (let r = 0; r < 6; r++) {
+          const a = (r / 6) * Math.PI * 2 + this.time * 0.6;
+          ctx.beginPath();
+          ctx.moveTo(sunX + Math.cos(a) * 6.8, sunY + Math.sin(a) * 6.8);
+          ctx.lineTo(sunX + Math.cos(a) * 8.6, sunY + Math.sin(a) * 8.6);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Track
+        const barX = 396;
+        const barW = 434;
+        ctx.fillStyle = "rgba(58, 34, 16, 0.28)";
+        ctx.beginPath();
+        ctx.roundRect(barX, 85, barW, 9, 4.5);
         ctx.fill();
 
-        ctx.fillStyle = frac > 0.45 ? "#2fa568" : (frac > 0.22 ? "#d9821e" : "#c83b2b");
-        ctx.beginPath();
-        ctx.roundRect(374, 86, 532 * frac, 7, 4);
-        ctx.fill();
+        // Warm golden-hour -> amber-dusk -> crimson-dim gradient fill
+        if (frac > 0.005) {
+          const lg = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+          if (frac > 0.45) {
+            lg.addColorStop(0, "#d98b1e");
+            lg.addColorStop(1, "#ffdc6b");
+          } else if (frac > 0.22) {
+            lg.addColorStop(0, "#b84f18");
+            lg.addColorStop(1, "#f09c35");
+          } else {
+            lg.addColorStop(0, "#8f2218");
+            lg.addColorStop(1, "#e8543a");
+          }
+          ctx.save();
+          ctx.globalAlpha = lowPulse;
+          ctx.fillStyle = lg;
+          ctx.beginPath();
+          ctx.roundRect(barX, 85, barW * frac, 9, 4.5);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Light status + percentage readout beside bar
+        ctx.fillStyle = frac < Config.LIGHT_LOW_THRESHOLD ? "#a62418" : "#4b2c14";
+        ctx.font = '700 10px Consolas, "Courier New", monospace';
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`LIGHT ${lightPct}% · ${state.lightState}`, 908, 90);
       }
       ctx.restore();
 

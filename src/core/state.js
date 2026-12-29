@@ -53,6 +53,8 @@ window.LuthierGame = window.LuthierGame || {};
       activeOrder: null,
       orderTimeLeft: 0,
       orderDuration: Config.BASE_ORDER_TIME,
+      lightLevel: 1.0,
+      lightState: "BRIGHT",
       selectedMachineId: 1,
 
       // Machine summaries mirrored for HUD / external inspection
@@ -158,6 +160,8 @@ window.LuthierGame = window.LuthierGame || {};
         s.activeOrder = null;
         s.orderTimeLeft = 0;
         s.orderDuration = Config.BASE_ORDER_TIME;
+        s.lightLevel = 1.0;
+        s.lightState = "BRIGHT";
         s.lastEndReason = null;
         s.selectedMachineId = 1;
         s.machines.forEach((m, idx) => {
@@ -189,8 +193,11 @@ window.LuthierGame = window.LuthierGame || {};
       }, { type: "SET_ORDER" });
     }
 
-    updateOrderTimer(timeLeft) {
+    updateOrderTimer(timeLeft, lightLevel = 1.0) {
       this._state.orderTimeLeft = Math.max(0, timeLeft);
+      const lv = Math.max(0, Math.min(1, lightLevel));
+      this._state.lightLevel = lv;
+      this._state.lightState = lv > 0.62 ? "BRIGHT" : (lv > 0.38 ? "FADING" : (lv > 0.18 ? "DUSK" : "DIM"));
     }
 
     syncMachine(id, patch) {

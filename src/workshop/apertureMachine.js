@@ -344,6 +344,7 @@ window.LuthierGame = window.LuthierGame || {};
       const snapDip = this.shutterSnap > 0 ? Math.sin(this.shutterSnap * Math.PI) * 0.44 : 0;
       const openRadius = Math.max(this.innerMinRadius * 0.85, baseOpenR * (1 - snapDip));
       this.restingVisual = Boolean(options.showRestDim && this.target === null);
+      this.sceneLightLevel = Number.isFinite(options.lightLevel) ? clamp(options.lightLevel, 0, 1) : 1.0;
 
       ctx.save();
       ctx.translate(x, y);
@@ -491,6 +492,13 @@ window.LuthierGame = window.LuthierGame || {};
 
       // 8. Tuned Fret Wires / Vibrating Strings spanning across the aperture
       this._drawFretStrings(ctx, timeSeconds);
+
+      // Inner ambient dusk veil inside cavity (reduces visibility fairly as light fades)
+      if (!this.completed && this.sceneLightLevel < 0.96) {
+        const cavDim = (1 - this.sceneLightLevel) * 0.46;
+        ctx.fillStyle = `rgba(10, 5, 2, ${cavDim.toFixed(3)})`;
+        ctx.fillRect(-this.innerMaxRadius - 6, -this.innerMaxRadius - 6, (this.innerMaxRadius + 6) * 2, (this.innerMaxRadius + 6) * 2);
+      }
 
       // Inner flash bloom on strike
       if (this.flash > 0.01) {

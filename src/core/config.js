@@ -79,6 +79,9 @@ window.LuthierGame.Config = {
   CAPTURE_MIN_ALIGNMENT: 0.45,
   TARGET_BASE_SPEED: 0.78,
   TARGET_MAX_SPEED: 1.55,
+  LIGHT_CAPTURE_BOOST: 0.14, // fraction of order light restored on partial capture
+  LIGHT_MAX_DARKNESS: 0.62, // peak ambient dusk veil alpha when light runs out
+  LIGHT_LOW_THRESHOLD: 0.28, // flicker + urgent crimson warning threshold
   PLUCK_COOLDOWN: 0.22,
   SHOW_HINTS_DEFAULT: true,
 
