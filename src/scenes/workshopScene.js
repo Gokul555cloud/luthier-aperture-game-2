@@ -56,6 +56,10 @@ window.LuthierGame = window.LuthierGame || {};
       this.streakSinceRestore = 0;
       this.stageBanner = { text: "Stage I · Apprentice Bench", timer: 2.2 };
 
+      // Phase 12: Guided Level 1 starter progression (0..3 steps on first commission)
+      this.introStep = 0;
+      this.introActive = true;
+
       this.machines.forEach((m, i) => {
         m.reset(Config.MACHINES[i].initialAperture);
         m.selected = i === 1;
@@ -83,24 +87,30 @@ window.LuthierGame = window.LuthierGame || {};
       const stage = state.stage;
       const orderNum = state.ordersCompleted + 1;
 
-      // First commission is a gentle 2-machine harmony so onboarding feels effortless
-      const requireCount = orderNum === 1 ? 2 : (stage >= 2 || orderNum % 2 === 0 ? 3 : 2);
+      // Phase 12: Order #1 is a calm, unhurried single-machine guided introduction (Tenor Cedar)
+      const isStarter = orderNum === 1;
+      this.introActive = isStarter;
+      if (isStarter) {
+        this.introStep = 0;
+      }
+
+      const requireCount = isStarter ? 1 : (orderNum === 2 ? 2 : (stage >= 2 || orderNum % 2 === 0 ? 3 : 2));
       const ids = [0, 1, 2];
-      // Shuffle machine order deterministically enough for variety
       for (let i = ids.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [ids[i], ids[j]] = [ids[j], ids[i]];
       }
-      const requiredIds = ids.slice(0, requireCount).sort((a, b) => a - b);
+      const requiredIds = isStarter ? [1] : ids.slice(0, requireCount).sort((a, b) => a - b);
 
       const tolerance = Math.max(
         Config.MIN_TOLERANCE,
         Config.BASE_TOLERANCE - (stage - 1) * 0.009
       );
-      const duration = Math.max(
+      const baseDur = Math.max(
         Config.MIN_ORDER_TIME,
         Config.BASE_ORDER_TIME - (stage - 1) * 1.45
       );
+      const duration = isStarter ? baseDur * 1.45 : baseDur;
       const driftRate = stage >= Config.DRIFT_START_STAGE
         ? Math.min(0.085, (stage - 1) * 0.019)
         : 0;
@@ -546,6 +556,20 @@ window.LuthierGame = window.LuthierGame || {};
         });
       }
 
+      // Phase 12: Advance guided Level 1 steps naturally from player actions
+      if (this.introActive) {
+        const primary = this.machines[1];
+        if (this.introStep === 0 && (primary.dragging || primary.activeKeyDir !== 0 || primary.dialPulse > 0.2 || primary.fretPulse > 0.2)) {
+          this.introStep = 1;
+        }
+        if (this.introStep <= 1 && (primary.aligned || primary.getClarity() >= Config.CAPTURE_MIN_CLARITY)) {
+          this.introStep = 2;
+        }
+        if (this.introStep <= 2 && primary.isCaptureReady()) {
+          this.introStep = 3;
+        }
+      }
+
       // Commission timer countdown or brief inter-commission breath
       if (this.nextOrderDelay > 0) {
         this.nextOrderDelay -= dt;
@@ -604,9 +628,12 @@ window.LuthierGame = window.LuthierGame || {};
       // 8. Particles, soundwaves & floating callouts
       particles.renderFront(ctx);
 
-      // 8b. Player Interface — Active hover hints, action feedback & control strip
+      // 8b. Player Interface — Active hover hints, action feedback, guided intro & control strip
       if (state.phase === Config.PHASES.PLAYING) {
-        this.context.playerUI.render(ctx, this.time, this.machines, state, this.leverHovered);
+        this.context.playerUI.render(ctx, this.time, this.machines, state, this.leverHovered, {
+          introActive: this.introActive,
+          introStep: this.introStep
+        });
       }
 
       // 7. Brief stage-up workshop ribbon

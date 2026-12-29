@@ -72,8 +72,13 @@ window.LuthierGame = window.LuthierGame || {};
       }
     }
 
-    render(ctx, timeSeconds, machines, state, leverHovered) {
+    render(ctx, timeSeconds, machines, state, leverHovered, intro = null) {
       const selected = machines[state.selectedMachineId] || machines[0];
+
+      // 0. Guided Level 1 Lesson Card (upper-left open wall space, clear of gauge & machines)
+      if (intro && intro.introActive) {
+        this._drawIntroCard(ctx, intro.introStep);
+      }
 
       // 1. Contextual hover / active interaction tooltip near pointer or selected machine
       this._drawContextualHint(ctx, timeSeconds, machines, leverHovered);
@@ -85,6 +90,48 @@ window.LuthierGame = window.LuthierGame || {};
       if (this.hintsVisible) {
         this._drawControlStrip(ctx, state);
       }
+    }
+
+    _drawIntroCard(ctx, step) {
+      const steps = [
+        { title: "1. DIAL & FRET", body: "Drag the brass ring, scroll, or press [W/S] to move the iris." },
+        { title: "2. FOCUS SILHOUETTE", body: "Keep dialing until the blurred silhouette becomes SHARP." },
+        { title: "3. ALIGN TARGET", body: "Wait for the moving silhouette to enter the center reticle." },
+        { title: "4. SNAP CAPTURE", body: "Press [SPACE] or click the center to capture & chime!" }
+      ];
+      const cur = steps[Math.max(0, Math.min(steps.length - 1, step))];
+      const x = 22;
+      const y = 114;
+      const w = 318;
+      const h = 76;
+
+      ctx.save();
+      ctx.fillStyle = "rgba(24, 14, 7, 0.86)";
+      ctx.strokeStyle = step === 3 ? "#72e3a4" : "#e8be6b";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = step === 3 ? "#8ef0b8" : "#ffd87a";
+      ctx.font = '700 11px Consolas, "Courier New", monospace';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(`WORKSHOP GUIDE · ${cur.title}`, x + 14, y + 11);
+
+      // 4-dot progress indicator
+      for (let i = 0; i < 4; i++) {
+        ctx.fillStyle = i < step ? "#72e3a4" : (i === step ? "#ffd87a" : "rgba(255, 224, 152, 0.22)");
+        ctx.beginPath();
+        ctx.arc(x + w - 58 + i * 14, y + 16, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = "#f7e7c4";
+      ctx.font = '600 12px "Palatino Linotype", Georgia, serif';
+      ctx.fillText(cur.body, x + 14, y + 34, w - 28);
+      ctx.restore();
     }
 
     _drawContextualHint(ctx, timeSeconds, machines, leverHovered) {
